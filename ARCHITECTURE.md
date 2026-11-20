@@ -127,8 +127,8 @@ TUI (`neopi` with no prompt) — the transcript, the composer, the footer,
 core stays stable, an interface is one more composer. JSON/RPC interfaces
 come later.
 
-Test interfaces today: the Nim suite (`tests/tp_all.nim` dispatcher, **247
-tests**, unittest2) and the in-process busted specs (5 spec files, 22 successes,
+Test interfaces today: the Nim suite (`tests/tp_all.nim` dispatcher, **285
+tests**, unittest2) and the in-process busted specs (9 spec files, 38 successes,
 through the test-only `tests/busted_main.nim` runner) — the specs run in the
 host's live Lua state with the core exposed (the nvim pattern).
 

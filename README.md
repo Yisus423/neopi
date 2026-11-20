@@ -16,7 +16,7 @@ config file you own, the `require` mechanism loads what it references.
 1. Build and test (Nim 2.2; the suite is self-contained):
 
    ```bash
-   nimble test                          # 204 Nim tests + 22 busted specs; the live check needs a key
+   nimble test                          # 285 Nim tests + 38 busted specs; the live check needs a key
    nim c -o:build/neopi src/neopi.nim   # the binary (print mode + the TUI)
    ```
 

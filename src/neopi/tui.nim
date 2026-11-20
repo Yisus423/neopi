@@ -6,9 +6,10 @@
 ## chunk the print mode uses, the stream deltas apply to nimterm's
 ## transcript through the adapter and flush live during the waitFor, and
 ## the session swap rebinds the registry pointer the session cfunctions
-## read dynamically. illwill's hand-rolled plumbing (the timer, the sink
-## key polling, the per-line colors) is replaced by nimterm's event loop,
-## widgets, unicodedb widths, and markdown renderer.
+## read dynamically. The app owns the frame — the canvas, the dirty flag and
+## the frame budget — so the keys, the pickers, an open dialog and the stream
+## events all take one path. (This file replaced the illwill port; that
+## history is in ARCHITECTURE.md and the ROADMAP, not here.)
 
 import std/[algorithm, json, math, options, os, strutils, syncio, tables, times]
 import nimterm
@@ -500,10 +501,6 @@ type
       ## The menu's selected index addresses this sequence directly.
     pickerModelSource: seq[ListedModel]
       ## Every model row before the composer's query narrows it.
-    pickerModelTotal: int
-      ## The number of model rows before the current query.
-    pickerVisibleText: seq[string]
-      ## The search text of each visible picker row, in menu order.
     catalogTransport*: Transport
       ## The transport every model-catalog refresh uses. Nil uses production;
       ## tests inject the in-memory fake so no test reaches the network.
@@ -623,8 +620,8 @@ proc initTuiState*(provider, model: string, sess: Session,
     workingText: "", title: "", titleWriter: terminalTitleWriter,
     working: false, abortRequested: false, hideThinking: false,
     syncedId: 0, menuKind: mkNone, questionPurpose: qpNone,
-    pickerModels: @[], pickerModelSource: @[], pickerModelTotal: 0,
-    pickerVisibleText: @[], catalogTransport: nil, modelCatalogRefreshed: false,
+    pickerModels: @[], pickerModelSource: @[], catalogTransport: nil,
+    modelCatalogRefreshed: false,
     defaultModel: "",
     chrome: newChrome())
 
@@ -1264,8 +1261,6 @@ proc clearModelPickerData(state: ptr TuiState) =
   ## that owned it.
   state[].pickerModels = @[]
   state[].pickerModelSource = @[]
-  state[].pickerModelTotal = 0
-  state[].pickerVisibleText = @[]
   state[].modelCatalogRefreshed = false
   state[].picker = nil
   if not state[].screen.isNil:
@@ -1385,7 +1380,6 @@ proc updatePickerSearch(state: ptr TuiState) =
     if state[].menuKind == mkModel and
         entry.index < state[].pickerModelSource.len:
       models.add state[].pickerModelSource[entry.index]
-  state[].pickerVisibleText = texts
   if state[].menuKind == mkModel:
     state[].pickerModels = models
   let kept = state[].menu.selected
@@ -1426,7 +1420,6 @@ proc setModelPickerRows(state: ptr TuiState, models: seq[ListedModel]) =
   ## The source sequences stay whole; the visible menu and `pickerModels` are
   ## their filtered projections and therefore share one index.
   state[].pickerModelSource = models
-  state[].pickerModelTotal = models.len
   var items: seq[MenuItem] = @[]
   var texts: seq[string] = @[]
   for model in models:
