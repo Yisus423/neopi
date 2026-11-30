@@ -18,22 +18,27 @@ proc freshDir(name: string): string =
   createDir(result)
 
 suite "the runtime ships with the binary":
-  test "with no runtime on disk and no override, the embedded copy loads":
-    let dir = freshDir("neopi-tp-pack-embedded")
+  test "a distribution package's share/neopi/runtime is found":
+    let dir = freshDir("neopi-tp-pack-layout")
     let oldCwd = getCurrentDir()
     let oldOverride = getEnv("NEOPI_RUNTIME_DIR")
     try:
-      # No runtime on disk anywhere the loader would look, and no override:
-      # this is the lone-binary case the slice exists for.
+      # The package's layout, the way neovim installs share/nvim/runtime:
+      # <prefix>/bin/neopi and <prefix>/share/neopi/runtime/.
+      let prefix = dir / "prefix"
+      createDir(prefix / "share" / "neopi")
+      copyDir("runtime", prefix / "share" / "neopi" / "runtime")
+      createDir(prefix / "bin")
       setCurrentDir(dir)
       delEnv("NEOPI_RUNTIME_DIR")
+      # The loader, given a binary living in <prefix>/bin, finds the package's
+      # runtime next to it — not the repo's, not an embedded copy.
+      let found = runtimeDir(appDir = prefix / "bin")
+      check found == prefix / "share" / "neopi" / "runtime"
       let ext = newExtensibility(dir)
       let L = ext.bus.state
+      putEnv("NEOPI_RUNTIME_DIR", found)
       runtime_loader.loadRuntime(L)
-      # `require("init")` returned the agent table, and the embedded modules
-      # resolved: `package.loaded.agent` is the module table, and its `run` is
-      # the loop's entry point. (`loadRuntime` does NOT set a global `agent` —
-      # that is `loadAgentLoop`'s variant.)
       check evalString(L, "return type(package.loaded.agent)") == "table"
       check evalString(L, "return type(package.loaded.agent.run)") == "function"
     finally:

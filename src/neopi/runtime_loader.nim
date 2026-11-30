@@ -2,16 +2,9 @@
 ## the three copies that used to live in `src/neopi.nim`,
 ## `tests/busted_main.nim` and `tests/tp_expose.nim`.
 ##
-## Order of preference, which is the whole packaging contract:
-##   1. `$NEOPI_RUNTIME_DIR` — the explicit override (the development seam),
-##   2. an on-disk runtime where it already is today (a build from the repo
-##      sees the user's edits, because the runtime is user-modifiable on
-##      purpose),
-##   3. the copy EMBEDDED in the binary, which is what lets a lone binary run
-##      with no `runtime/` directory at all.
-##
-## The embedded copy is generated at COMPILE time from the real files with
-## `staticRead`, so it cannot drift from the source the repo edits.
+## The runtime travels as FILES on disk, the way neovim does it: the binary
+## finds it by path relative to the executable, by the explicit override, or by
+## the repository's own layout. Nothing is embedded as strings in the binary.
 
 import std/os
 import neopi/lua
@@ -21,11 +14,6 @@ import neopi/lua
 # it (the AGENTS.md pattern for every module that touches LuaState).
 {.emit: """/*TYPESECTION*/ typedef struct lua_State lua_State;""".}
 
-const
-  embeddedInit = staticRead("../../runtime/init.lua")
-  embeddedAgent = staticRead("../../runtime/agent.lua")
-  embeddedTools = staticRead("../../runtime/tools.lua")
-
 proc escapeLua(s: string): string =
   ## Escape a Lua single-quoted string's two special characters.
   result = ""
@@ -34,15 +22,29 @@ proc escapeLua(s: string): string =
     of '\'', '\\': result.add "\\" & c
     else: result.add c
 
-proc runtimeDir*(): string =
-  ## The Lua runtime directory: `$NEOPI_RUNTIME_DIR` when set, else
-  ## `<binary dir>/../runtime` (a build from the repo), else `./runtime`.
+proc runtimeDir*(appDir = ""): string =
+  ## The Lua runtime directory, in the order the packaging contract needs:
+  ##   1. `$NEOPI_RUNTIME_DIR` (the explicit override),
+  ##   2. `<binary dir>/../runtime` (a build from the repo),
+  ##   3. `<prefix>/share/neopi/runtime` (a distribution package, the way neovim
+  ##      finds `share/nvim/runtime` relative to its own executable),
+  ##   4. `./runtime` (the last-resort fallback).
+  ## `appDir` is injectable so the package's layout can be tested without
+  ## moving the test binary around.
   let env = getEnv("NEOPI_RUNTIME_DIR")
   if env.len > 0:
     return env
-  let fromBinary = getAppDir() / ".." / "runtime"
+  # When appDir is injected, it drives EVERY binary-relative lookup (the repo
+  # build AND the package), which is what lets a test exercise a package's
+  # layout without the repo's own runtime answering first.
+  let binDir = if appDir.len > 0: appDir else: getAppDir()
+  let fromBinary = binDir / ".." / "runtime"
   if dirExists(fromBinary):
     return fromBinary
+  let prefix = binDir / ".."
+  let fromPackage = normalizedPath(prefix / "share" / "neopi" / "runtime")
+  if dirExists(fromPackage):
+    return fromPackage
   result = "runtime"
 
 proc extendPackagePath(L: LuaState, dir: string) =
@@ -52,55 +54,32 @@ proc extendPackagePath(L: LuaState, dir: string) =
     escapeLua(dir / "?.lua;" & dir / "?/init.lua") & ";' .. package.path"
   runScript(L, chunk, "runtime-path")
 
-proc embeddedPreload(L: LuaState) =
-  ## Register each embedded module in `package.preload`, so `require` resolves
-  ## against the binary's own copy when there is no runtime on disk. The
-  ## sources travel as Lua LONG strings with a delimiter the runtime files do
-  ## not contain, and `loadstring` compiles them on demand.
-  let script = """
-local function embed(name, source)
-  package.preload[name] = function()
-    -- `require` expects the loader to RETURN THE MODULE'S VALUE, not the chunk:
-    -- compile the embedded source and RUN it, so `package.loaded[name]` is the
-    -- module table and not a function.
-    return loadstring(source, name)()
-  end
-end
-embed("init", [=====[""" & embeddedInit & """]=====])
-embed("agent", [=====[""" & embeddedAgent & """]=====])
-embed("tools", [=====[""" & embeddedTools & """]=====])
-"""
-  runScript(L, script, "runtime-embedded")
-
-proc loadRuntime*(L: LuaState) =
-  ## Load the runtime entry (`init.lua`): the on-disk copy when there is one,
-  ## the embedded copy otherwise. The entry returns the agent table, and the
-  ## callers reach the modules through `package.loaded`.
-  let dir = runtimeDir()
-  if fileExists(dir / "init.lua"):
-    extendPackagePath(L, dir)
-    var source = ""
-    try:
-      source = readFile(dir / "init.lua")
-    except OSError, IOError:
-      raise newException(LuaError, "cannot read " & dir / "init.lua")
-    runScript(L, source, "runtime/init.lua")
-  else:
-    embeddedPreload(L)
-    runScript(L, "require('init')", "runtime/init")
-
-proc loadAgentLoop*(L: LuaState) =
-  ## Load the agent loop into the global `agent` (the tp_expose pattern):
-  ## the on-disk runtime when present, the embedded one otherwise.
-  let dir = runtimeDir()
-  if fileExists(dir / "init.lua"):
-    extendPackagePath(L, dir)
-  else:
-    embeddedPreload(L)
-  runScript(L, "agent = require('agent')", "runtime/agent")
-
 proc runtimeEntryMissingMessage*(): string =
   ## The error a caller reports when neither an on-disk runtime nor an override
   ## exists (kept for the tests that assert the message).
   "runtime entry not found: " & runtimeDir() / "init.lua" &
     " (set NEOPI_RUNTIME_DIR)"
+
+proc loadRuntime*(L: LuaState) =
+  ## Load the runtime entry (`init.lua`) from the on-disk runtime. The entry
+  ## returns the agent table, and the callers reach the modules through
+  ## `package.loaded`.
+  let dir = runtimeDir()
+  if not fileExists(dir / "init.lua"):
+    raise newException(LuaError, runtimeEntryMissingMessage())
+  extendPackagePath(L, dir)
+  var source = ""
+  try:
+    source = readFile(dir / "init.lua")
+  except OSError, IOError:
+    raise newException(LuaError, "cannot read " & dir / "init.lua")
+  runScript(L, source, "runtime/init.lua")
+
+proc loadAgentLoop*(L: LuaState) =
+  ## Load the agent loop into the global `agent` (the tp_expose pattern),
+  ## from the on-disk runtime.
+  let dir = runtimeDir()
+  if fileExists(dir / "init.lua"):
+    extendPackagePath(L, dir)
+  runScript(L, "agent = require('agent')", "runtime/agent")
+

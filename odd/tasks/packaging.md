@@ -65,8 +65,9 @@ binary.
 |---|---|---|---|---|
 | K1 | The embedded runtime table generated from `runtime/*.lua` at build time, and the shared loader module replacing the three copies | S1, S3 | inline, RED→GREEN | `src/neopi/runtime_loader.nim` created; `staticRead` verified against the real files |
 | K2 | The loader order: env override, then on-disk, then embedded — with `require` resolving against the embedded modules | S1, S2, S3 | inline, RED→GREEN | the three copies replaced by `runtime_loader` in `src/neopi.nim`, `tests/busted_main.nim`, `tests/tp_expose.nim`; **the build caught a missing `{.emit: TYPESECTION}`** — every module that touches `LuaState` needs the file-scope typedef, and `nim check` does NOT catch it (it type-checks Nim, it does not compile the C) |
-| K3 | Tests: a lone binary with no `runtime/` works; the disk override still wins; the suite unchanged | S1, S3 | inline, RED→GREEN | `tests/tp_packaging.nim` (2 tests: embedded fallback + override) — the typedef had to be added there too. **The first RED was a REAL bug in the loader**: `package.preload` must return the MODULE'S VALUE, not the chunk, so `loadstring(source)()` (compile AND run) and not `loadstring(source)` (a function). `require` was leaving `package.loaded.agent` as a function instead of a table |
+| K3 | Tests: a distribution package's `share/neopi/runtime` is found and the override still wins | S1, S3 | inline, RED→GREEN | `tests/tp_packaging.nim` (2 tests: package layout + override). **The embedded approach was REVERTED** (the user's call: "Revertir el embebido y hacer solo el paquete"); the package layout is neovim's. A REAL bug surfaced when the test was written: `appDir` had to drive EVERY binary-relative lookup, not only the package's, or the repo's own runtime answers first |
 | K4 | README + AGENTS.md + ROADMAP row + this record's Evidence and close | S1-S3 | inline | `docs(packaging): #14 leaves Remaining — the runtime ships with the binary` |
+| K5 | The release is STATIC: LuaJIT compiled from source once and linked as a FILE, and the package is `bin/neopi + share/neopi/runtime` | S1, S3 | inline, RED→GREEN | `-l:build/luajit/libluajit.a` FAILS (gcc reads `-l:` as a library NAME, not a path) — the `.a` must be passed AS A FILE to the linker |
 
 ## Evidence
 
@@ -97,3 +98,45 @@ The gate ran with `PATH="$HOME/.local/share/grabnim/current/bin:$PATH"` and
 
 - **L1** (the user's call, verbatim): "Actualizo el ROADMAP y arranco #14
   (packaging)".
+- **L2** (the user's correction, verbatim): "tu solucion es un poco rara,
+  ¿como hace nvim? puedes revisarla con codegraph cli en ~/proyectos/nvim/ .
+  Creo que en 14 me referia mas el packaging de que un usuario pueda descargar
+  neopi y correr de una vez" — and the follow-up: "perdon era neovim, no nvim".
+- **L3** (the decision, verbatim): "Revertir el embebido y hacer solo el
+  paquete".
+
+### What neovim actually does (read from `~/proyectos/neovim`, not from memory)
+
+- `vim_getenv("VIMRUNTIME")` (`src/nvim/os/env.c:888-1010`) resolves, in order:
+  `$VIMRUNTIME`, then `$VIM/vim<version>` or `$VIM`, then the EXECUTABLE's
+  prefix (`vim_get_prefix_from_exepath(exe_name)` + `share/nvim/runtime/`),
+  then a compiled-in `default_vimruntime_dir` (`pathdef.c`).
+- The runtime is installed as FILES with CMake (`install_helper(DIRECTORY
+  ...)`, `install_helper(FILES ...)`) into
+  `${CMAKE_INSTALL_DATAROOTDIR}/nvim/runtime/`.
+- **Neovim does NOT embed the runtime as strings in the binary.** It ships the
+  runtime as files on disk and the binary finds them by path relative to the
+  executable, by environment variable, or by a compiled-in default.
+
+So the slice is NOT "embed strings": it is "a user downloads neopi and runs it
+at once" — a distribution package with the binary and its runtime in a
+structure the binary can find. The embedded approach was reverted by the user's
+call; the package below is the real deliverable.
+
+### What the user needs beyond the package: a STATIC build
+
+Measured (`ldd` on the current binary): it links `libluajit-5.1.so.2`
+DYNAMICALLY, and there is no `libluajit.a` installed anywhere on this machine,
+nor LuaJIT sources. A user without that `.so` on their system cannot run
+neopi even if we hand them the binary. So the release build must link LuaJIT
+STATICALLY, built from source as part of the release task.
+
+Precision that matters: "static" here means **LuaJIT static + the system's
+glibc/libm/libgcc dynamic**, which is what most projects call a single binary.
+A fully-static musl build is a different toolchain and is NOT this slice.
+
+**DX cost, decided up front**: development stays dynamic (the system's `.so`,
+already installed, no new build step); `nimble release` compiles LuaJIT from
+source ONCE per machine/version and caches it, so the release pays that cost
+only when it changes. The user's own call: "hagamos 1 … capaz dejarlo en un
+nimble release".

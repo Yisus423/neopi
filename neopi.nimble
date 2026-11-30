@@ -47,3 +47,39 @@ task test, "Run the test suite":
   # shipped; a failing spec exits non-zero and fails this task).
   exec "nim c --hints:off --threads:on --mm:orc -o:build/busted_main tests/busted_main.nim"
   exec "./build/busted_main tests/spec"
+
+task release, "Build the static release package (bin + share/neopi/runtime)":
+  # The RELEASE path, not the development one: LuaJIT is compiled from source
+  # ONCE per machine (cached in build/luajit/) and linked statically, so the
+  # binary does not depend on a system-wide `libluajit-5.1.so.2` the user may
+  # not have. The daily `nim c`/`nimble build` stays dynamic and fast.
+  const releaseVersion = "0.1.0"
+  const luaJitCache = "build/luajit"
+  if not existsEnv("TMPDIR"):
+    putEnv("TMPDIR", getHomeDir() / "tmp-nim")
+  # 1. LuaJIT static, cached: download + make only when the .a is missing.
+  exec """
+set -e
+mkdir -p build/luajit
+if [ ! -f build/luajit/libluajit.a ]; then
+  rm -rf build/luajit/src
+  mkdir -p build/luajit/src
+  curl -fL --retry 3 -o build/luajit/luajit.tar.gz https://github.com/LuaJIT/LuaJIT/archive/refs/heads/v2.1.tar.gz
+  tar -xzf build/luajit/luajit.tar.gz -C build/luajit/src
+  make -C build/luajit/src/LuaJIT-2.1 -j2
+  cp build/luajit/src/LuaJIT-2.1/src/libluajit.a build/luajit/libluajit.a
+fi
+"""
+  # 2. The static neopi binary (lua.nim switches passL on -d:staticLuaJIT).
+  exec "nim c --hints:off --threads:on --mm:orc -d:staticLuaJIT -o:build/neopi src/neopi.nim"
+  # 3. The distribution package, laid out the way neovim installs its runtime.
+  exec """
+set -e
+PKG=build/package/neopi-""" & releaseVersion & """-linux-x86_64
+rm -rf "$PKG"
+mkdir -p "$PKG/bin" "$PKG/share/neopi"
+cp build/neopi "$PKG/bin/neopi"
+cp -r runtime "$PKG/share/neopi/runtime"
+tar -czf "$PKG.tar.gz" -C build/package "neopi-""" & releaseVersion & """-linux-x86_64"
+echo "release package: $PKG.tar.gz"
+"""

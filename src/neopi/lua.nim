@@ -8,7 +8,15 @@
 ## pcall containment: a Lua error aborts that call's contribution, never the
 ## host.
 
-{.passL: "-l:libluajit-5.1.so.2".}
+when defined(staticLuaJIT):
+  # The RELEASE build: pass the statically-built `libluajit.a` AS A FILE to the
+  # linker (NOT `-l:...`, which gcc would search as a library NAME, not a path),
+  # so the binary does not depend on a system-wide `libluajit-5.1.so.2`.
+  {.passL: "build/luajit/libluajit.a".}
+else:
+  # The DEVELOPMENT build: the system's shared LuaJIT, already installed — no
+  # extra build step, which is what keeps the daily compile fast.
+  {.passL: "-l:libluajit-5.1.so.2".}
 
 # C headers are absent, so the opaque state type needs a file-scope typedef:
 # without it, each generated C prototype would declare its own incompatible
