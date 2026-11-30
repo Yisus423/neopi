@@ -67,7 +67,20 @@ binary.
 | K2 | The loader order: env override, then on-disk, then embedded — with `require` resolving against the embedded modules | S1, S2, S3 | inline, RED→GREEN | the three copies replaced by `runtime_loader` in `src/neopi.nim`, `tests/busted_main.nim`, `tests/tp_expose.nim`; **the build caught a missing `{.emit: TYPESECTION}`** — every module that touches `LuaState` needs the file-scope typedef, and `nim check` does NOT catch it (it type-checks Nim, it does not compile the C) |
 | K3 | Tests: a distribution package's `share/neopi/runtime` is found and the override still wins | S1, S3 | inline, RED→GREEN | `tests/tp_packaging.nim` (2 tests: package layout + override). **The embedded approach was REVERTED** (the user's call: "Revertir el embebido y hacer solo el paquete"); the package layout is neovim's. A REAL bug surfaced when the test was written: `appDir` had to drive EVERY binary-relative lookup, not only the package's, or the repo's own runtime answers first |
 | K4 | README + AGENTS.md + ROADMAP row + this record's Evidence and close | S1-S3 | inline | `docs(packaging): #14 leaves Remaining — the runtime ships with the binary` |
-| K5 | The release is STATIC: LuaJIT compiled from source once and linked as a FILE, and the package is `bin/neopi + share/neopi/runtime` | S1, S3 | inline, RED→GREEN | `-l:build/luajit/libluajit.a` FAILS (gcc reads `-l:` as a library NAME, not a path) — the `.a` must be passed AS A FILE to the linker |
+| K5 | The release is STATIC: LuaJIT compiled from source once and linked as a FILE, and the package is `bin/neopi + share/neopi/runtime` | S1, S3 | inline, RED→GREEN | `feat(packaging): a static release package, neovim-style` — `617479d` |
+
+### The real artifact, verified
+
+- `nimble release` → `release package: build/package/neopi-0.1.0-linux-x86_64.tar.gz`, `RELEASE_EXIT=0`.
+- `tar -tzf` shows `bin/neopi` and `share/neopi/runtime/{init,agent,tools}.lua`.
+- `ldd` on the packaged binary shows **no dynamic libluajit dependency** (the
+  `.so` is gone from the link line).
+- In a CLEAN directory, with no runtime on disk and no override,
+  `./bin/neopi --help` runs → `RUN_EXIT=0`.
+- The package-layout test and the override test both pass, and the whole
+  suite is **287/287**.
+
+## Log
 
 ## Evidence
 

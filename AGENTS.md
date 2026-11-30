@@ -52,12 +52,15 @@ installs them once; after that a direct
 `nim c --hints:off --threads:on --mm:orc -o:build/neopi src/neopi.nim` works
 too, because Nim's `nimblePath` finds installed packages. Build with
 `nimble build` — `binDir` is `build/`, so nothing lands next to the source (a
-binary was committed once and removed). The runtime (`runtime/*.lua`) is
-embedded at compile time by `src/neopi/runtime_loader.nim` (`staticRead`), so
-the binary runs with no runtime on disk; the loader order is
-`$NEOPI_RUNTIME_DIR`, then the on-disk runtime, then the embedded copy. To
-co-develop a dependency, override the pin with the local checkout:
-`nimble develop ~/proyectos/nimterm`. The
+binary was committed once and removed). For a DISTRIBUTABLE build, `nimble
+release` compiles LuaJIT from source once (cached in `build/luajit/`) and links
+it as a FILE (`-d:staticLuaJIT`), then produces
+`build/package/neopi-<version>-linux-x86_64.tar.gz` with `bin/neopi` and
+`share/neopi/runtime/` — the neovim layout, found by path relative to the
+executable. Development builds stay dynamic (the system's `.so`). The loader
+order is `$NEOPI_RUNTIME_DIR`, then the repo's `build/../runtime`, then the
+package's `share/neopi/runtime`, then `./runtime`. To co-develop a dependency,
+override the pin with the local checkout: `nimble develop ~/proyectos/nimterm`. The
 `nimble test` task sets TMPDIR itself, so `nimble test` is self-contained;
 direct `nim c` builds need the env above. A COLD full build takes minutes
 (the nimcache is invalidated whenever the dependency paths change); warm
