@@ -2,7 +2,6 @@
 ## reasoning visibility preference, its default, and the discipline that keeps
 ## a malformed settings file reported instead of clobbered.
 import std/[json, os]
-import std/strutils
 import neopi/authstore
 import neopi/settings
 import unittest2

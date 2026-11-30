@@ -10,7 +10,7 @@
 ## stderr and exit non-zero. Compile always with -o:build/neopi (never
 ## next-to-source).
 
-import std/[envvars, json, options, os, parseopt, strutils, syncio, times]
+import std/[envvars, json, options, os, parseopt, strutils, syncio]
 import neopi/[authstore, extensibility, lua, provider, session, settings, tui]
 
 # Same file-scope typedef as lua.nim and the bridge modules: no C headers

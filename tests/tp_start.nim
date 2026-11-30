@@ -3,7 +3,6 @@
 ## in that order. The rule lives in `resolveStartModel` so it needs no argv.
 import std/os
 import neopi
-import neopi/authstore
 import neopi/settings
 import unittest2
 
