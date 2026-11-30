@@ -66,7 +66,32 @@ binary.
 | K1 | The embedded runtime table generated from `runtime/*.lua` at build time, and the shared loader module replacing the three copies | S1, S3 | inline, RED→GREEN | `src/neopi/runtime_loader.nim` created; `staticRead` verified against the real files |
 | K2 | The loader order: env override, then on-disk, then embedded — with `require` resolving against the embedded modules | S1, S2, S3 | inline, RED→GREEN | the three copies replaced by `runtime_loader` in `src/neopi.nim`, `tests/busted_main.nim`, `tests/tp_expose.nim`; **the build caught a missing `{.emit: TYPESECTION}`** — every module that touches `LuaState` needs the file-scope typedef, and `nim check` does NOT catch it (it type-checks Nim, it does not compile the C) |
 | K3 | Tests: a lone binary with no `runtime/` works; the disk override still wins; the suite unchanged | S1, S3 | inline, RED→GREEN | `tests/tp_packaging.nim` (2 tests: embedded fallback + override) — the typedef had to be added there too. **The first RED was a REAL bug in the loader**: `package.preload` must return the MODULE'S VALUE, not the chunk, so `loadstring(source)()` (compile AND run) and not `loadstring(source)` (a function). `require` was leaving `package.loaded.agent` as a function instead of a table |
-| K4 | README + AGENTS.md + ROADMAP row + this record's Evidence and close | S1-S3 | inline | |
+| K4 | README + AGENTS.md + ROADMAP row + this record's Evidence and close | S1-S3 | inline | `docs(packaging): #14 leaves Remaining — the runtime ships with the binary` |
+
+## Evidence
+
+The gate ran with `PATH="$HOME/.local/share/grabnim/current/bin:$PATH"` and
+`TMPDIR="$HOME/tmp-nim"`.
+
+- **K1/K2** — the shared loader and the three replacements built
+  (`BIN_EXIT=0`, `BUSTED_EXIT=0`). The first build failed with a REAL defect:
+  `unknown type name 'lua_State'` in the generated C, because
+  `runtime_loader.nim` did not carry the file-scope `{.emit: TYPESECTION}`
+  typedef every other Lua-touching module has. `nim check` passed anyway —
+  it type-checks Nim, it does not compile the C — which is exactly the trap
+  AGENTS.md warns about.
+- **K3** — RED first, and it was a REAL bug in the loader: the packaging test
+  failed with `attempt to index global 'agent' (a nil value)`, because
+  `package.preload` returned `loadstring(source)` (a FUNCTION) instead of
+  executing it. `require` leaves `package.loaded.agent` as the loader's return
+  value, so the loader must return the MODULE'S VALUE: `loadstring(source)()`,
+  compile AND run. After the fix: the packaging suite **2/2 OK** and the whole
+  suite **287/287 OK**, busted unchanged.
+- **K4** — README says the runtime ships embedded and the override still wins;
+  AGENTS.md's build recipe names the loader and its order; the ROADMAP's #14
+  row moved from Remaining to Done with `e98f7f5`.
+
+## Log
 
 ## Log
 

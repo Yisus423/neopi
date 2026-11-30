@@ -82,9 +82,11 @@ config file you own, the `require` mechanism loads what it references.
    (anything else, including unset, keeps the automatic choice).
 
 3. Verify: the final text prints to stdout and a session file lands in
-   `.neopi/sessions/run-<timestamp>.jsonl`. A build from the repo finds the
-   runtime at `build/../runtime` automatically; elsewhere set
-   `NEOPI_RUNTIME_DIR`.
+   `.neopi/sessions/run-<timestamp>.jsonl`. The runtime ships EMBEDDED in the
+   binary, so a lone `neopi` works with no `runtime/` directory at all. A build
+   from the repo still finds the on-disk runtime first (`build/../runtime`),
+   and `NEOPI_RUNTIME_DIR` overrides both — that is the development seam, not
+   a requirement.
 
 The build needs a disk-backed `TMPDIR` (`/tmp` is a small tmpfs here) and the
 Nim toolchain; the run itself needs nothing beyond the binary and the runtime
