@@ -2,7 +2,7 @@
 ## tables on the extensibility's state. No API key or network: the provider
 ## tests use the scripted swap (the scripted provider).
 import std/[json, options, os]
-import neopi/[expose, extensibility, lua, provider, session]
+import neopi/[expose, extensibility, lua, provider, runtime_loader, session]
 import unittest2
 
 # Same file-scope typedef as lua.nim: this module's generated C calls into
@@ -27,31 +27,6 @@ proc escapeLua(s: string): string =
     case c
     of '\'', '\\': result.add "\\" & c
     else: result.add c
-
-proc runtimeDir(): string =
-  ## The Lua runtime directory: <binary dir>/../runtime (a build from the
-  ## repo), else ./runtime.
-  let fromBinary = getAppDir() / ".." / "runtime"
-  if dirExists(fromBinary):
-    return fromBinary
-  result = "runtime"
-
-proc loadAgentLoop(L: LuaState) =
-  ## Extend package.path with the runtime directory and load the agent loop
-  ## into the global `agent` (the runtime layer's loop-in-Lua pattern).
-  let dir = runtimeDir()
-  runScript(L, "package.path = '" &
-    escapeLua(dir / "?.lua;" & dir / "?/init.lua") & ";' .. package.path")
-  runScript(L, "agent = require('agent')")
-
-proc loadRuntimeEntry(L: LuaState) =
-  ## Load the runtime entry (init.lua): the command registry and the tools
-  ## land on the neopi table (the tp_register pattern). The production order
-  ## loads the runtime before the user's config.
-  let dir = runtimeDir()
-  runScript(L, "package.path = '" &
-    escapeLua(dir / "?.lua;" & dir / "?/init.lua") & ";' .. package.path")
-  runScript(L, "require('init')")
 
 suite "exposure provider":
   test "generate surfaces the scripted response and the tool calls":
@@ -351,7 +326,7 @@ suite "exposure session":
     try:
       let ext = newExtensibility(root, none(Provider), newSession(path))
       let L = ext.bus.state
-      loadAgentLoop(L)
+      runtime_loader.loadAgentLoop(L)
       # The scripted window: the echo tool call reports a large input, so the
       # trigger fires after the first turn's tool results; the summary request
       # consumes the second step and the final turn the third.
@@ -482,7 +457,7 @@ suite "user config":
       """)
       let ext = newExtensibility(root)
       let L = ext.bus.state
-      loadRuntimeEntry(L)
+      runtime_loader.loadRuntime(L)
       loadUserConfig(root, L)
       # The config loaded: the command registered, the dispatcher runs it.
       check evalString(L,
@@ -502,7 +477,7 @@ suite "user config":
       writeFile(root / ".neopi" / "init.lua", "require('extensions.echo')")
       let ext = newExtensibility(root)
       let L = ext.bus.state
-      loadRuntimeEntry(L)
+      runtime_loader.loadRuntime(L)
       loadUserConfig(root, L)
       # The require resolved through .neopi/?.lua: the extension's command
       # registered.

@@ -1,0 +1,74 @@
+# packaging — ROADMAP #14: the runtime ships with the binary
+
+Today a `neopi` binary is not enough: it needs `runtime/` on disk, discovered
+from the binary's own location or from `NEOPI_RUNTIME_DIR`. The user's plan for
+the first release says packaging is what turns a repository into something
+someone installs, so this is the slice that makes the runtime travel with the
+binary.
+
+## Specs
+
+- **S1** (the item, verbatim from the ROADMAP): "Packaging (single-binary
+  distribution) | The runtime ships with the binary".
+- **S2** (the plan it belongs to, the user's call): "#14 and #26 first …
+  packaging and the global `~/.neopi` are what turn a repo into something
+  someone installs".
+- **S3** (what must not regress): `NEOPI_RUNTIME_DIR` keeps WINNING over any
+  embedded copy (it is the development seam), and the specs must keep running
+  offline with no key, because that is the suite's contract.
+
+## Verified basis
+
+- **Discovery today** (`src/neopi.nim:85-110`): `runtimeDir()` reads
+  `$NEOPI_RUNTIME_DIR`, then `<binary dir>/../runtime`, then `./runtime`.
+  `loadRuntime(L)` extends `package.path` with that directory and runs
+  `init.lua` from disk. Its own doc comment says shipping the runtime with the
+  binary "is a later packaging concern".
+- **The same logic is copied THREE times**: `src/neopi.nim`,
+  `tests/busted_main.nim:25-50`, and `tests/tp_expose.nim:31-47` (which also
+  duplicates `escapeLua` and the runtime entry). That duplication is part of
+  what this slice removes: one loader, not three.
+- **What ships in `runtime/`**: three files — `init.lua` (the entry, the
+  registries), `agent.lua` (the loop), `tools.lua` (the four agent tools).
+  `init.lua` does `require("agent")`, so an embedded loader must resolve
+  `require` against the embedded files too, not only run `init.lua`.
+- **The runtime is user-modifiable on purpose** (ARCHITECTURE.md): it is the
+  layer the user edits. An embedded copy must therefore be a FALLBACK, never a
+  replacement for `NEOPI_RUNTIME_DIR` or for an on-disk runtime the user owns.
+- **nimble** already puts the binary in `build/` (`binDir = "build"`), and the
+  build recipe is documented in AGENTS.md.
+
+## Design
+
+- **Embed, with disk winning.** The runtime's three files are embedded in the
+  binary at compile time, and the loader order is:
+  1. `$NEOPI_RUNTIME_DIR` (explicit override — unchanged),
+  2. an on-disk runtime when it is present where it is today (so a build from
+     the repo still sees the user's edits),
+  3. the embedded copy (what makes a lone binary work).
+- **One loader, not three.** The `runtimeDir`/`loadRuntime` pair moves out of
+  `src/neopi.nim` and the two test copies into a single module the binary and
+  the tests share. That is the duplication this slice deletes.
+- **`require` resolves against the embedded files**, not just `init.lua`:
+  `package.preload` entries (or a loader) map each embedded module name to its
+  source, so `require("agent")` and `require("tools")` work with no disk at all.
+- **The build generates the embedded table from the real files** (a small
+  module produced from `runtime/*.lua` at build time), so the embedded copy
+  cannot silently drift from the source the repo edits.
+- **Tests**: a probe that runs the binary with NO `runtime/` on disk and no
+  `NEOPI_RUNTIME_DIR` and still gets a working agent, plus the existing suite
+  unchanged (which is what proves the disk path still wins where it exists).
+
+## Tasks
+
+| ID | What | Specs | Route | Commit |
+|---|---|---|---|---|
+| K1 | The embedded runtime table generated from `runtime/*.lua` at build time, and the shared loader module replacing the three copies | S1, S3 | inline, RED→GREEN | `src/neopi/runtime_loader.nim` created; `staticRead` verified against the real files |
+| K2 | The loader order: env override, then on-disk, then embedded — with `require` resolving against the embedded modules | S1, S2, S3 | inline, RED→GREEN | the three copies replaced by `runtime_loader` in `src/neopi.nim`, `tests/busted_main.nim`, `tests/tp_expose.nim`; **the build caught a missing `{.emit: TYPESECTION}`** — every module that touches `LuaState` needs the file-scope typedef, and `nim check` does NOT catch it (it type-checks Nim, it does not compile the C) |
+| K3 | Tests: a lone binary with no `runtime/` works; the disk override still wins; the suite unchanged | S1, S3 | inline, RED→GREEN | `tests/tp_packaging.nim` (2 tests: embedded fallback + override) — the typedef had to be added there too. **The first RED was a REAL bug in the loader**: `package.preload` must return the MODULE'S VALUE, not the chunk, so `loadstring(source)()` (compile AND run) and not `loadstring(source)` (a function). `require` was leaving `package.loaded.agent` as a function instead of a table |
+| K4 | README + AGENTS.md + ROADMAP row + this record's Evidence and close | S1-S3 | inline | |
+
+## Log
+
+- **L1** (the user's call, verbatim): "Actualizo el ROADMAP y arranco #14
+  (packaging)".

@@ -11,7 +11,8 @@
 ## next-to-source).
 
 import std/[envvars, json, options, os, parseopt, strutils, syncio]
-import neopi/[authstore, extensibility, lua, provider, session, settings, tui]
+import neopi/[authstore, extensibility, lua, provider, runtime_loader, session,
+  settings, tui]
 
 # Same file-scope typedef as lua.nim and the bridge modules: no C headers
 # exist to declare the opaque state type, and this file's generated C
@@ -82,43 +83,6 @@ proc loadDotEnv(path = ".env") =
         if key.len > 0 and getEnv(key).len == 0:
           putEnv(key, value)
 
-proc runtimeDir(): string =
-  ## The Lua runtime directory: $NEOPI_RUNTIME_DIR when set, else
-  ## <binary dir>/../runtime (a build from the repo), else ./runtime. The
-  ## binary drives, the runtime composes; shipping the runtime with the
-  ## binary is a later packaging concern.
-  let env = getEnv("NEOPI_RUNTIME_DIR")
-  if env.len > 0:
-    return env
-  let fromBinary = getAppDir() / ".." / "runtime"
-  if dirExists(fromBinary):
-    return fromBinary
-  result = "runtime"
-
-proc loadRuntime(L: LuaState) =
-  ## Extend package.path with the runtime directory and load the runtime
-  ## entry. The entry returns the agent table; the callers reach the modules
-  ## through package.loaded, so the return value is not needed here.
-  let dir = runtimeDir()
-  if not fileExists(dir / "init.lua"):
-    fatal("runtime entry not found: " & dir / "init.lua" &
-      " (set NEOPI_RUNTIME_DIR)")
-  let chunk = "package.path = '" &
-    escapeLua(dir / "?.lua;" & dir / "?/init.lua") & ";' .. package.path"
-  try:
-    runScript(L, chunk, "runtime-path")
-  except LuaError as e:
-    fatal("cannot extend the lua package paths: " & e.msg)
-  var source = ""
-  try:
-    source = readFile(dir / "init.lua")
-  except OSError, IOError:
-    fatal("cannot read " & dir / "init.lua")
-  try:
-    runScript(L, source, "runtime/init.lua")
-  except LuaError as e:
-    fatal("the runtime failed to load: " & e.msg)
-
 proc specOf(name: string): ProviderSpec =
   ## The table entry a `--provider` value names, or a clear failure listing what
   ## this build carries. The name is validated ONCE, here, so every path below
@@ -175,7 +139,7 @@ proc runPrint(prompt: string, spec: ProviderSpec, modelId, baseUrl: string) =
   s.append(SessionEntry(kind: ekUser, text: prompt))
   let ext = newExtensibility(root, some(p), s)
   exposeUi(ext.bus.state)
-  loadRuntime(ext.bus.state)
+  runtime_loader.loadRuntime(ext.bus.state)
   try:
     loadUserConfig(root, ext.bus.state)
   except LuaError as e:
@@ -214,7 +178,7 @@ proc runTui(spec: ProviderSpec, modelId, baseUrl: string) =
   # No prompt enters the session here: the composer's sends do.
   let ext = newExtensibility(root, backing, s)
   exposeUi(ext.bus.state)
-  loadRuntime(ext.bus.state)
+  runtime_loader.loadRuntime(ext.bus.state)
   try:
     loadUserConfig(root, ext.bus.state)
   except LuaError as e:
