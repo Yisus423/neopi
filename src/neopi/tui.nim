@@ -1084,18 +1084,14 @@ proc sessionLabel*(path: string): string =
 
 proc listSessions*(root: string): seq[tuple[value, label: string]] =
   ## The session files visible to the user, newest first: the GLOBAL sessions
-  ## dir for this workspace (pi's layout), plus the workspace's own local dir
-  ## when it exists (older sessions written before the global home). value =
-  ## the path, label = the first user entry's text (or the file name).
+  ## dir for this workspace (pi's layout). The workspace's own local dir is
+  ## deliberately NOT read: there is no compatibility layer for sessions
+  ## written before the global home (the user's call — it would be dead code
+  ## for everyone else).
   var files: seq[(string, int64)] = @[]
   let globalDir = sessionsDir(root)
   if dirExists(globalDir):
     for entry in walkDir(globalDir):
-      if entry.kind == pcFile and entry.path.endsWith(".jsonl"):
-        files.add (entry.path, toUnix(getLastModificationTime(entry.path)))
-  let localDir = root / ".neopi" / "sessions"
-  if localDir != globalDir and dirExists(localDir):
-    for entry in walkDir(localDir):
       if entry.kind == pcFile and entry.path.endsWith(".jsonl"):
         files.add (entry.path, toUnix(getLastModificationTime(entry.path)))
   files.sort(proc (a, b: (string, int64)): int = cmp(b[1], a[1]))

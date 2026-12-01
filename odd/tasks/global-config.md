@@ -55,8 +55,10 @@ in. This slice gives both a global home, the way pi does it.
   safe for a path (pi's own idea, so sessions from different projects do not
   collide). The global dir goes through the existing `configDir()` seam, so
   `$NEOPI_CONFIG_DIR` keeps working.
-- **`/resume` lists globally** (every project's sessions under the global dir),
-  with the newest first and the label from the session's first user entry.
+- **`/resume` lists ONLY the global dir**, with the newest first and the label
+  from the session's first user entry. There is deliberately NO compatibility
+  layer for sessions written before the global home: the user's call is that
+  reading the old workspace-local dir would be dead code for everyone else.
 - **Config loads global first, then project**: `~/.neopi/init.lua` when it
   exists, then the project's `.neopi/init.lua` when it exists. That is pi's
   order, and it is what makes a user's personal extensions available in every
@@ -78,6 +80,7 @@ in. This slice gives both a global home, the way pi does it.
 | G2 | Config: global `~/.neopi/init.lua` first, then the project's, with the `package.path` gaining both in that order and the project's registration winning on a name collision | S1, S2 | inline, RED→GREEN | `loadOneConfig` helper + `loadUserConfig` loads global then project; `registerTool` and `registerCommand` now REPLACE BY NAME instead of always appending, so the project wins a collision instead of duplicating |
 | G3 | Tests: sessions written globally and listed globally; config loaded global-first-then-project with the project winning a collision | S1, S2 | inline, RED→GREEN | `tests/tp_global.nim` (5 tests: encodeCwd, sessionsDir, global write+list, local-when-present, config collision) |
 | G4 | README + AGENTS.md + ROADMAP row + this record's Evidence and close | S1, S2 | inline | `docs(global-config): #26 leaves Remaining — the global home, pi-style` |
+| G5 | The compatibility layer is REMOVED: only the global dir is read (the user's call — it would be dead code for everyone else) | S1, S2 | inline, RED→GREEN | `refactor(global-config): drop the compatibility layer for old workspace-local sessions` |
 
 ## Evidence
 

@@ -57,24 +57,27 @@ suite "the global ~/.neopi":
       removeDir(configDir)
       removeDir(root)
 
-  test "the local workspace's sessions are still listed when they exist":
+  test "a workspace-local session is NOT listed (no compatibility layer)":
     let configDir = freshConfig("neopi-tp-global-local")
     let root = freshWorkspace("neopi-tp-global-local-ws")
     let oldCwd = getCurrentDir()
     try:
       setCurrentDir(root)
-      # An OLD workspace-local session (written before the global home).
+      # An OLD workspace-local session, written before the global home. The
+      # user's call is that there is NO compatibility layer for it: only the
+      # global dir is read, so this one must NOT show up.
       let localPath = root / ".neopi" / "sessions" / "run-old.jsonl"
       createDir(localPath.parentDir)
       let s = newSession(localPath)
       s.append(SessionEntry(kind: ekUser, text: "old local session"))
-      # A GLOBAL one too, so both have to appear.
+      # A GLOBAL one, which DOES show up.
       let globalPath = newSessionPath(root)
       createDir(globalPath.parentDir)
       let g = newSession(globalPath)
       g.append(SessionEntry(kind: ekUser, text: "new global session"))
       let listed = listSessions(root)
-      check listed.len == 2
+      check listed.len == 1
+      check listed[0].value == globalPath
     finally:
       setCurrentDir(oldCwd)
       removeDir(configDir)
