@@ -27,6 +27,20 @@ function neopi.registerTool(name, description, schema, execute)
     error("neopi.registerTool expects (name: string, description: string, " ..
       "schema: table, execute: function)", 0)
   end
+  -- Replace by NAME, not append: the config loads global-then-project, so a
+  -- project's registration of the same name must WIN over the global one
+  -- instead of becoming a duplicate entry the model sees twice.
+  for i, existing in ipairs(registry) do
+    if existing.name == name then
+      registry[i] = {
+        name = name,
+        description = description,
+        schema = schema,
+        execute = execute,
+      }
+      return
+    end
+  end
   registry[#registry + 1] = {
     name = name,
     description = description,
@@ -63,6 +77,18 @@ function neopi.registerCommand(name, description, execute)
       type(execute) ~= "function" then
     error("neopi.registerCommand expects (name: string, description: string, " ..
       "execute: function)", 0)
+  end
+  -- Replace by NAME, same rule as registerTool: the project's registration of
+  -- a command must WIN over the global one, not become a duplicate entry.
+  for i, existing in ipairs(commands) do
+    if existing.name == name then
+      commands[i] = {
+        name = name,
+        description = description,
+        execute = execute,
+      }
+      return
+    end
   end
   commands[#commands + 1] = {
     name = name,

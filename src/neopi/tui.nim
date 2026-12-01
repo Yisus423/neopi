@@ -1083,17 +1083,21 @@ proc sessionLabel*(path: string): string =
   return name & " — " & firstText
 
 proc listSessions*(root: string): seq[tuple[value, label: string]] =
-  ## The session files of the workspace (the newest first): value = the
-  ## path, label = the first user entry's text (or the file name when the
-  ## session has none).
-  let dir = root / ".neopi" / "sessions"
-  if not dirExists(dir):
-    return @[]
-  result = @[]
+  ## The session files visible to the user, newest first: the GLOBAL sessions
+  ## dir for this workspace (pi's layout), plus the workspace's own local dir
+  ## when it exists (older sessions written before the global home). value =
+  ## the path, label = the first user entry's text (or the file name).
   var files: seq[(string, int64)] = @[]
-  for entry in walkDir(dir):
-    if entry.kind == pcFile and entry.path.endsWith(".jsonl"):
-      files.add (entry.path, toUnix(getLastModificationTime(entry.path)))
+  let globalDir = sessionsDir(root)
+  if dirExists(globalDir):
+    for entry in walkDir(globalDir):
+      if entry.kind == pcFile and entry.path.endsWith(".jsonl"):
+        files.add (entry.path, toUnix(getLastModificationTime(entry.path)))
+  let localDir = root / ".neopi" / "sessions"
+  if localDir != globalDir and dirExists(localDir):
+    for entry in walkDir(localDir):
+      if entry.kind == pcFile and entry.path.endsWith(".jsonl"):
+        files.add (entry.path, toUnix(getLastModificationTime(entry.path)))
   files.sort(proc (a, b: (string, int64)): int = cmp(b[1], a[1]))
   for (path, _) in files:
     result.add (value: path, label: sessionLabel(path))
@@ -1502,11 +1506,10 @@ proc openResume*(state: ptr TuiState) =
     state[].screen.menu = state[].menu
 
 proc newSessionPath*(root: string): string =
-  ## The path a fresh session gets: the workspace's sessions dir, the file named
-  ## by the epoch. It is the recipe the CLI already used twice, in one place now
-  ## that `/new` needs the same name.
-  root / ".neopi" / "sessions" /
-    ("run-" & ($epochTime()).replace(".", "-") & ".jsonl")
+  ## The path a fresh session gets: the GLOBAL sessions dir for this workspace
+  ## (pi's layout), the file named by the epoch. It is the recipe the CLI
+  ## already used twice, in one place now that `/new` needs the same name.
+  sessionsDir(root) / ("run-" & ($epochTime()).replace(".", "-") & ".jsonl")
 
 proc startNewSession*(state: ptr TuiState, L: LuaState): string =
   ## Start a fresh session (the `/new` builtin): a new file in the workspace's

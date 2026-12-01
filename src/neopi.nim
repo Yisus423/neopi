@@ -125,7 +125,7 @@ proc runPrint(prompt: string, spec: ProviderSpec, modelId, baseUrl: string) =
       "install it with /login")
   let p = newProvider(spec, key, baseUrl)
   let root = getCurrentDir()
-  let sessionsDir = root / ".neopi" / "sessions"
+  let sessionsDir = authstore.sessionsDir(root)
   try:
     createDir(sessionsDir)
   except OSError, IOError:
@@ -166,7 +166,7 @@ proc runTui(spec: ProviderSpec, modelId, baseUrl: string) =
   # its own fatal — it has no `/login`.
   let backing = providerFor(spec, baseUrl)
   let root = getCurrentDir()
-  let sessionsDir = root / ".neopi" / "sessions"
+  let sessionsDir = authstore.sessionsDir(root)
   try:
     createDir(sessionsDir)
   except OSError, IOError:

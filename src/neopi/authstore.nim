@@ -8,7 +8,7 @@
 ## is REPORTED rather than rewritten — the credentials it holds are not ours to
 ## discard.
 
-import std/[json, options, os]
+import std/[json, options, os, strutils]
 
 type
   AuthStoreError* = object of CatchableError
@@ -37,6 +37,25 @@ proc configDir*(): string =
 proc authFilePath*(): string =
   ## The credential file: `auth.json` inside `configDir()`.
   configDir() / authFileName
+
+proc encodeCwd*(cwd: string): string =
+  ## pi's own encoding for a session's project directory
+  ## (`session-manager.ts:590-596`): strip the leading slash, replace every
+  ## path separator and colon with a dash, and wrap with `--`. That is what
+  ## makes two projects' sessions unable to collide inside one global dir.
+  var path = cwd
+  if path.startsWith("/") or path.startsWith("\\"):
+    path = path[1 .. ^1]
+  var encoded = ""
+  for c in path:
+    encoded.add(if c in {'/', '\\', ':'}: '-' else: c)
+  result = "--" & encoded & "--"
+
+proc sessionsDir*(cwd: string): string =
+  ## The GLOBAL sessions dir for a working directory, in pi's layout:
+  ## `~/.neopi/sessions/<encoded-cwd>/`. Goes through the `configDir()` seam,
+  ## so `$NEOPI_CONFIG_DIR` keeps working exactly as it does for auth.json.
+  configDir() / "sessions" / encodeCwd(cwd)
 
 proc parseNode(path: string): JsonNode =
   ## The credential file parsed, or nil when it is absent, unreadable, not
