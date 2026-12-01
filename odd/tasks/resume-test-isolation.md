@@ -62,6 +62,7 @@ regression: the test's own isolation is weak. This slice fixes it.
 | R2 | The packaging test restores `NEOPI_RUNTIME_DIR` in its `finally` (it was poisoning every later test) | S1 | inline, RED→GREEN | `fix(tests): the packaging test restores the runtime-dir override` |
 | R3 | The other session-writing tests (`listSessions`, the completion test) write in the global home too | S1 | inline, RED→GREEN | `fix(tests): the other session-writing tests use the global home too` |
 | R4 | The `/new` test's PATH assertion uses `sessionsDir(root)` instead of the old workspace-local path | S1 | inline, RED→GREEN | `fix(tests): the /new test's path assertion uses the global home too` |
+| R5 | Docs: README + AGENTS.md + ROADMAP row + this record's Evidence and close | S1 | inline | `docs(resume-test-isolation): #31 leaves Remaining — the tests write in the global home` |
 
 ## Design
 

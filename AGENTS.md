@@ -136,6 +136,12 @@ entirely: `/tmp/neopi-fresh` is where it has been run and recorded, and
   directly after changing `src/neopi/*.nim` executes the OLD core — a false RED
   that has already cost a round. Rebuild it, or run `nimble test`, whenever the
   Nim it embeds has changed.
+- The session tests write sessions in `sessionsDir(root)` (the GLOBAL home),
+  not in the workspace-local `.neopi/sessions/`: `listSessions` reads only the
+  global dir, so a test that writes locally leaves the picker empty and
+  `st.menu` nil. The packaging test restores `NEOPI_RUNTIME_DIR` in its
+  `finally` (or deletes it when there was none before), because a leaked
+  override poisons every later test's `loadRuntime`.
 - The TUI's pty harness: `openpty` + TIOCSCTTY + TIOCSWINSZ (without the
   winsize, terminalHeight() is 0 and the buffer clamps to 1 row — the only
   footer renders; without TIOCSCTTY, no SIGINT). The harness writes keys to
