@@ -59,8 +59,11 @@ it as a FILE (`-d:staticLuaJIT`), then produces
 `share/neopi/runtime/` — the neovim layout, found by path relative to the
 executable. Development builds stay dynamic (the system's `.so`). The loader
 order is `$NEOPI_RUNTIME_DIR`, then the repo's `build/../runtime`, then the
-package's `share/neopi/runtime`, then `./runtime`. To co-develop a dependency,
-override the pin with the local checkout: `nimble develop ~/proyectos/nimterm`. The
+package's `share/neopi/runtime`, then `./runtime`. Sessions live globally in
+`~/.neopi/sessions/<encoded-cwd>/` (pi's layout), and the user config loads
+global-first-then-project, with a project's registration of the same name
+winning over the global one. To co-develop a dependency, override the pin with
+the local checkout: `nimble develop ~/proyectos/nimterm`. The
 `nimble test` task sets TMPDIR itself, so `nimble test` is self-contained;
 direct `nim c` builds need the env above. A COLD full build takes minutes
 (the nimcache is invalidated whenever the dependency paths change); warm

@@ -82,7 +82,11 @@ config file you own, the `require` mechanism loads what it references.
    (anything else, including unset, keeps the automatic choice).
 
 3. Verify: the final text prints to stdout and a session file lands in
-   `.neopi/sessions/run-<timestamp>.jsonl`. For a distributable build,
+   `~/.neopi/sessions/<encoded-cwd>/run-<timestamp>.jsonl` (pi's layout:
+   global, with the project encoded in the directory name). The user config
+   loads global-first-then-project: `~/.neopi/init.lua` when it exists, then
+   the project's `.neopi/init.lua`, and a project's registration of the same
+   command or tool wins over the global one. For a distributable build,
    `nimble release` compiles LuaJIT statically (once per machine) and produces
    `build/package/neopi-<version>-linux-x86_64.tar.gz` with `bin/neopi` and
    `share/neopi/runtime/` — a package that runs with no runtime on disk and no

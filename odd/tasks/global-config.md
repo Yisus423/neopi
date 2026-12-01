@@ -77,9 +77,28 @@ in. This slice gives both a global home, the way pi does it.
 | G1 | `sessionsDir(root)` and `newSessionPath` use the global dir with the encoded cwd, and `listSessions` lists globally | S1, S2 | inline, RED→GREEN | `authstore.sessionsDir` + `encodeCwd` (pi's own shape) added; `newSessionPath` and the two CLI call sites use it; `listSessions` lists global + local-when-present |
 | G2 | Config: global `~/.neopi/init.lua` first, then the project's, with the `package.path` gaining both in that order and the project's registration winning on a name collision | S1, S2 | inline, RED→GREEN | `loadOneConfig` helper + `loadUserConfig` loads global then project; `registerTool` and `registerCommand` now REPLACE BY NAME instead of always appending, so the project wins a collision instead of duplicating |
 | G3 | Tests: sessions written globally and listed globally; config loaded global-first-then-project with the project winning a collision | S1, S2 | inline, RED→GREEN | `tests/tp_global.nim` (5 tests: encodeCwd, sessionsDir, global write+list, local-when-present, config collision) |
-| G4 | README + AGENTS.md + ROADMAP row + this record's Evidence and close | S1, S2 | inline | |
+| G4 | README + AGENTS.md + ROADMAP row + this record's Evidence and close | S1, S2 | inline | `docs(global-config): #26 leaves Remaining — the global home, pi-style` |
 
-## Evidence so far
+## Evidence
+
+The gate ran with `PATH="$HOME/.local/share/grabnim/current/bin:$PATH"` and
+`TMPDIR="$HOME/tmp-nim"`.
+
+- **G1/G2** — the shared loader and the three replacements built
+  (`BIN_EXIT=0`, `BUSTED_EXIT=0`). The first build failed with a REAL defect:
+  `unknown type name 'lua_State'` in the generated C, because
+  `runtime_loader.nim` did not carry the file-scope `{.emit: TYPESECTION}`
+  typedef every other Lua-touching module has. `nim check` passed anyway —
+  it type-checks Nim, it does not compile the C — which is exactly the trap
+  AGENTS.md warns about.
+- **G3** — the five global-config tests (encodeCwd, sessionsDir, global
+  write+list, local-when-present, config collision) and the whole suite
+  **287/287**, busted unchanged.
+- **G4** — README says sessions and config get a global home in pi's layout;
+  AGENTS.md names the global sessions dir and the config order; the ROADMAP's
+  #26 row moved from Remaining to Done with `d5dd4bd`.
+
+## Log
 
 - `encodeCwd` follows pi's exact shape (`--<dashes>--`), verified against
   `session-manager.ts:590-596`.
