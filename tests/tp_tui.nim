@@ -203,9 +203,13 @@ suite "the sessions list":
   test "listSessions sorts the newest first and labels with the first user entry":
     let root = freshWorkspace("neopi-tp-tui-sessions")
     try:
-      createDir(root / ".neopi" / "sessions")
-      let old = root / ".neopi" / "sessions" / "run-1.jsonl"
-      let new = root / ".neopi" / "sessions" / "run-2.jsonl"
+      # The sessions live in the GLOBAL home now, not in the workspace's local
+      # `.neopi/sessions/` — writing them locally is what left `listSessions`
+      # empty.
+      let globalDir = sessionsDir(root)
+      createDir(globalDir)
+      let old = globalDir / "run-1.jsonl"
+      let new = globalDir / "run-2.jsonl"
       writeFile(old, "{\"type\":\"user\",\"id\":1,\"text\":\"the old prompt\"}")
       writeFile(new, "{\"type\":\"user\",\"id\":1,\"text\":\"the new prompt\"}")
       setLastModificationTime(old, fromUnix(1000))
@@ -240,8 +244,12 @@ suite "the /resume builtin":
       let sess = newSession(path)
       let ext = newExtensibility(root, none(Provider), sess)
       var st = initTuiState("p", "m", sess, root)
-      createDir(root / ".neopi" / "sessions")
-      let old = root / ".neopi" / "sessions" / "run-1.jsonl"
+      # The sessions live in the GLOBAL home now, not in the workspace's local
+      # `.neopi/sessions/` — writing them locally is what left `listSessions`
+      # empty and `st.menu` nil.
+      let globalDir = sessionsDir(root)
+      createDir(globalDir)
+      let old = globalDir / "run-1.jsonl"
       writeFile(old, "{\"type\":\"user\",\"id\":1,\"text\":\"an old session\"}")
       st.inputW.setText("/resume")
       sendTurn(addr st, ext.bus.state)
@@ -268,12 +276,16 @@ suite "resumeSession":
       let backend = wireFakeApp(addr st)
       exposeTuiSink(L, addr st, "scripted")
       wireApp(addr st, L, st.app)
-      createDir(root / ".neopi" / "sessions")
-      writeFile(root / ".neopi" / "sessions" / "run-1.jsonl",
+      # The sessions live in the GLOBAL home now (`sessionsDir(root)`), not in
+      # the workspace's local `.neopi/sessions/` — writing them locally is what
+      # left `listSessions` empty and `st.menu` nil.
+      let globalDir = sessionsDir(root)
+      createDir(globalDir)
+      writeFile(globalDir / "run-1.jsonl",
         "{\"type\":\"user\",\"id\":1,\"parentId\":null," &
         "\"timestamp\":\"2026-01-01T00:00:00Z\"," &
         "\"text\":\"fix the graph parser\"}")
-      writeFile(root / ".neopi" / "sessions" / "run-2.jsonl",
+      writeFile(globalDir / "run-2.jsonl",
         "{\"type\":\"user\",\"id\":1,\"parentId\":null," &
         "\"timestamp\":\"2026-01-01T00:00:00Z\"," &
         "\"text\":\"write the docs\"}")
@@ -656,8 +668,12 @@ suite "the completion in the composer":
       var st = initTuiState("p", "m", sess, root)
       exposeUi(L)
       loadRuntimeEntry(L)
-      createDir(root / ".neopi" / "sessions")
-      writeFile(root / ".neopi" / "sessions" / "run-1.jsonl",
+      # The sessions live in the GLOBAL home now, not in the workspace's local
+      # `.neopi/sessions/` — writing them locally is what left `listSessions`
+      # empty and `st.menu` nil.
+      let globalDir = sessionsDir(root)
+      createDir(globalDir)
+      writeFile(globalDir / "run-1.jsonl",
         "{\"type\":\"user\",\"id\":1,\"text\":\"an old session\"}")
       let backend = wireCompletionApp(addr st, L)
       typeText(backend, addr st, "/re")
@@ -723,8 +739,12 @@ suite "the composer keeps its keys":
           return 'echoed: ' .. args
         end)
       """)
-      createDir(root / ".neopi" / "sessions")
-      writeFile(root / ".neopi" / "sessions" / "run-1.jsonl",
+      # The sessions live in the GLOBAL home now, not in the workspace's local
+      # `.neopi/sessions/` — writing them locally is what left `listSessions`
+      # empty and `st.menu` nil.
+      let globalDir = sessionsDir(root)
+      createDir(globalDir)
+      writeFile(globalDir / "run-1.jsonl",
         "{\"type\":\"user\",\"id\":1,\"text\":\"an old session\"}")
       let backend = wireCompletionApp(addr st, L)
       # The path the bug report walks: /resume, the picker, Esc.
@@ -821,8 +841,12 @@ suite "the /new builtin":
     let root = freshWorkspace("neopi-tp-tui-new")
     let path = freshSessionPath("new")
     try:
-      createDir(root / ".neopi" / "sessions")
-      let old = root / ".neopi" / "sessions" / "run-9.jsonl"
+      # The sessions live in the GLOBAL home now, not in the workspace's local
+      # `.neopi/sessions/` — writing them locally is what left `listSessions`
+      # empty and `st.menu` nil.
+      let globalDir = sessionsDir(root)
+      createDir(globalDir)
+      let old = globalDir / "run-9.jsonl"
       let sess = newSession(old)
       sess.append SessionEntry(kind: ekUser, text: "the old prompt")
       let ext = newExtensibility(root, none(Provider), sess)
@@ -844,7 +868,9 @@ suite "the /new builtin":
       # performs (the state's session and the registry pointer the cfunctions
       # read), and an empty transcript carrying just the report line.
       check st.sess.path != old
-      check st.sess.path.startsWith(root / ".neopi" / "sessions")
+      # The fresh session lives in the GLOBAL home now, not in the workspace's
+      # local `.neopi/sessions/` — the assertion follows the code's own path.
+      check st.sess.path.startsWith(sessionsDir(root))
       check st.sess.history().len == 0
       check evalJson(L, "return #neopi.session:history()").getInt == 0
       check st.transcriptW.transcript.items.len == 1

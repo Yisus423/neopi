@@ -45,6 +45,8 @@ suite "the runtime ships with the binary":
       setCurrentDir(oldCwd)
       if oldOverride.len > 0:
         putEnv("NEOPI_RUNTIME_DIR", oldOverride)
+      else:
+        delEnv("NEOPI_RUNTIME_DIR")
       removeDir(dir)
 
   test "an explicit NEOPI_RUNTIME_DIR still wins over the embedded copy":
