@@ -10,6 +10,7 @@ import tp_settings
 import tp_start
 import tp_packaging
 import tp_global
+import tp_cli
 import tp_openai_compat
 import tp_lua
 import tp_pump

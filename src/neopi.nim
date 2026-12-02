@@ -220,43 +220,95 @@ proc resolveStartModel*(providerId, modelId: string,
   if result.model.len == 0:
     result.model = DefaultModel
 
-proc main() =
-  var prompt = ""
-  var providerName = "openrouter"
-  var modelId = ""
-  var baseUrl = ""
+proc parseArgs*(argv: seq[string]): tuple[provider, model, baseUrl,
+    prompt: string, sawProvider: bool] =
+  ## The CLI's options and its one prompt, parsed so the rule is testable
+  ## without a terminal. BOTH forms of every option are accepted:
+  ## `--provider x` AND `--provider=x` (and `--provider:x`) — a CLI that only
+  ## accepts one of the two is the bug, not a feature. A second positional
+  ## argument is an error, exactly as before.
+  result.provider = "openrouter"
+  result.model = ""
+  result.baseUrl = ""
+  result.prompt = ""
+  result.sawProvider = false
   var sawPrompt = false
-  var sawProvider = false
-  var p = initOptParser()
-  for kind, key, val in p.getopt():
-    case kind
-    of cmdLongOption, cmdShortOption:
-      case key
-      of "provider":
-        providerName = val
-        sawProvider = true
-      of "model": modelId = val
-      of "base-url": baseUrl = val
-      of "h", "help":
-        stdout.writeLine(usage())
-        quit(0)
+  var i = 0
+  while i < argv.len:
+    let arg = argv[i]
+    if arg == "--help" or arg == "-h":
+      stdout.writeLine(usage())
+      quit(0)
+    if arg.startsWith("--provider"):
+      let (key, value) = block:
+        if arg.contains('='):
+          let parts = arg.split('=', 1)
+          (parts[0], parts[1])
+        elif arg.contains(':'):
+          let parts = arg.split(':', 1)
+          (parts[0], parts[1])
+        elif i + 1 < argv.len:
+          inc i
+          (arg, argv[i])
+        else:
+          fatal("missing value for " & arg & "; " & usage())
+      if key == "--provider":
+        result.provider = value
+        result.sawProvider = true
+      elif key == "--model":
+        result.model = value
+      elif key == "--base-url":
+        result.baseUrl = value
       else:
-        fatal("unknown option --" & key & "; " & usage())
-    of cmdArgument:
+        fatal("unknown option " & key & "; " & usage())
+    elif arg.startsWith("--model"):
+      let (key, value) = block:
+        if arg.contains('='):
+          let parts = arg.split('=', 1)
+          (parts[0], parts[1])
+        elif arg.contains(':'):
+          let parts = arg.split(':', 1)
+          (parts[0], parts[1])
+        elif i + 1 < argv.len:
+          inc i
+          (arg, argv[i])
+        else:
+          fatal("missing value for " & arg & "; " & usage())
+      result.model = value
+    elif arg.startsWith("--base-url"):
+      let (key, value) = block:
+        if arg.contains('='):
+          let parts = arg.split('=', 1)
+          (parts[0], parts[1])
+        elif arg.contains(':'):
+          let parts = arg.split(':', 1)
+          (parts[0], parts[1])
+        elif i + 1 < argv.len:
+          inc i
+          (arg, argv[i])
+        else:
+          fatal("missing value for " & arg & "; " & usage())
+      result.baseUrl = value
+    elif arg.startsWith("--"):
+      fatal("unknown option " & arg & "; " & usage())
+    else:
       if sawPrompt:
         fatal("expected one prompt argument; " & usage())
-      prompt = key
+      result.prompt = arg
       sawPrompt = true
-    of cmdEnd: discard
-  let spec = specOf(providerName)
-  let start = resolveStartModel(spec.id, modelId, sawProvider)
+    inc i
+
+proc main() =
+  let parsed = parseArgs(commandLineParams())
+  let spec = specOf(parsed.provider)
+  let start = resolveStartModel(spec.id, parsed.model, parsed.sawProvider)
   let chosen = specOf(start.provider)
-  if not sawPrompt:
+  if parsed.prompt.len == 0:
     # The TUI mode: no prompt argument; the interactive loop drives the
     # engine. A clean exit returns here; a loop failure fatals inside.
-    runTui(chosen, start.model, baseUrl)
+    runTui(chosen, start.model, parsed.baseUrl)
     quit(0)
-  runPrint(prompt, chosen, start.model, baseUrl)
+  runPrint(parsed.prompt, chosen, start.model, parsed.baseUrl)
 
 when isMainModule:
   main()
