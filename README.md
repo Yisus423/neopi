@@ -30,10 +30,9 @@ config file you own, the `require` mechanism loads what it references.
    Options: `--provider=<id>` (a table entry — see below; default
    openrouter), `--model=<id>` (default `inclusionai/ling-3.0-flash-vl`), and
    `--base-url=<url>` to point an entry at another endpoint (a gateway, or a
-   provider the table does not carry). **The value attaches with `=`** (or
-   `:`): this CLI's parser reads `--provider x` as a positional argument, so
-   the space-separated form fails with "expected one prompt argument" (a known
-   limit below). Keys neopi reads: `<PROVIDER>_API_KEY`, optionally
+   provider the table does not carry). **Both forms work**: the value attaches
+   with `=` (or `:`) — `--provider=groq` — and the space-separated form
+   `--provider groq` is accepted too. Keys neopi reads: `<PROVIDER>_API_KEY`, optionally
    `<PROVIDER>_MODEL` (there is no `.env.example` template). The print mode
    needs that key; the TUI does not — it starts without one and `/login` asks
    for it.

@@ -31,9 +31,28 @@ suite "the CLI's option values":
     check b.baseUrl == "http://localhost:8080"
 
   test "a second positional argument is still an error":
-    expect ValueError:
+    expect CliParseError:
       discard parseArgs(@["one", "two"])
 
   test "an unknown option is an error":
-    expect ValueError:
+    expect CliParseError:
       discard parseArgs(@["--nope"])
+
+  test "a name that only PREFIXES an option is an error, not accepted":
+    expect CliParseError:
+      discard parseArgs(@["--providerfoo=groq"])
+
+  test "the missing value of an option is an error":
+    expect CliParseError:
+      discard parseArgs(@["--provider"])
+
+  test "the prompt is parsed, and options mix in either form":
+    let parsed = parseArgs(@["hola", "--provider", "groq", "--model=m2"])
+    check parsed.prompt == "hola"
+    check parsed.provider == "groq"
+    check parsed.model == "m2"
+
+  test "--help is parsed as a flag, not an exit":
+    let parsed = parseArgs(@["--help"])
+    check parsed.wantsHelp == true
+    check parsed.prompt == ""

@@ -49,8 +49,8 @@ about providers.
 | ID | What | Specs | Route | Commit |
 |---|---|---|---|---|
 | P1 | `parseArgs` extracted from `main` with the space-separated form accepted for every option | S1 | inline, RED→GREEN | `src/neopi.nim`: `parseArgs*` accepts `--provider x` AND `--provider=x` AND `--provider:x` (and the same for `--model` and `--base-url`) |
-| P2 | Tests for both forms of every option, and the existing suite unchanged | S1 | inline, RED→GREEN | `tests/tp_cli.nim` (7 tests: space/equals/colon for each option + second positional + unknown option) |
-| P3 | README + AGENTS.md + ROADMAP row + this record's Evidence and close | S1 | inline | |
+| P2 | Tests for both forms of every option, and the existing suite unchanged | S1 | inline, RED→GREEN | `tests/tp_cli.nim` (10 tests) |
+| P3 | README + `usage()` + ROADMAP row + this record's Evidence and close | S1 | inline | `a4a05ec`, corrected in the follow-up commit |
 
 ## Evidence
 
@@ -58,10 +58,25 @@ about providers.
   (and the same for `--model` and `--base-url`). The attached form keeps
   working exactly as the README documents, and the space-separated form is
   now accepted too.
-- The CLI suite passes (5 OK, 0 FAILED, `EXIT=0`), and the full suite is
-  unchanged.
-
-## Log
+- `optionValue` splits an option once, so the three hand-copied blocks became
+  one `case`; a name that merely PREFIXES an option (`--providerfoo=groq`) is
+  rejected as unknown instead of silently setting `provider`, and a missing
+  value is an error naming the option.
+- `usage()` now documents both forms (`Options (the value follows with a
+  space, or attached with = or :`), so the help no longer contradicts the
+  parser.
+- `fatal` is `{.noreturn.}` and calls `quit(1)`, so the first version of the
+  tests (which asserted `ValueError`) died at the sixth test and truncated the
+  suite at 5 of 10. The rule was moved OUT of `quit`: `parseArgs` raises
+  `CliParseError` and sets `wantsHelp`, and `main` is the one that prints and
+  exits. That is what makes the rule testable at all.
+- The CLI suite passes (11 OK, 0 FAILED) and the full gate is green:
+  **303 Nim tests + 38 busted successes** (`nimble test`).
+- The real binary agrees: `--provider no-such-provider "hi"` and
+  `--provider=no-such-provider "hi"` both reach the provider table and print
+  `unknown provider "no-such-provider"` (exit 1) — the space form no longer
+  becomes a prompt; `--help` exits 0; two positionals and a missing value
+  still exit 1 with their own messages.
 
 ## Log
 

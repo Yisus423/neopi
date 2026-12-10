@@ -38,14 +38,14 @@ proc usage(): string =
     providers.add "  " & spec.id.alignLeft(11) & spec.baseUrl.alignLeft(36) &
       key & "\n"
   result = "Usage:\n" &
-    "  neopi \"prompt\" [--provider=<id>] [--model=<id>] [--base-url=<url>]\n" &
-    "  neopi [--provider=<id>] [--model=<id>] [--base-url=<url>]\n" &
+    "  neopi \"prompt\" [options]\n" &
+    "  neopi [options]\n" &
     "\n" &
-    "Options:\n" &
-    "  --provider=<id>   which provider to use (default openrouter)\n" &
-    "  --model=<id>      the model to request: <PROVIDER>_MODEL when set, else\n" &
+    "Options (the value follows with a space, or attached with = or :):\n" &
+    "  --provider <id>   which provider to use (default openrouter)\n" &
+    "  --model <id>      the model to request: <PROVIDER>_MODEL when set, else\n" &
     "                    " & DefaultModel & "\n" &
-    "  --base-url=<url>  overrides the endpoint — a gateway whose URL differs,\n" &
+    "  --base-url <url>  overrides the endpoint — a gateway whose URL differs,\n" &
     "                    or one the table does not carry\n" &
     "\n" &
     "Providers:\n" & providers &
@@ -220,86 +220,76 @@ proc resolveStartModel*(providerId, modelId: string,
   if result.model.len == 0:
     result.model = DefaultModel
 
+type CliParseError* = object of ValueError
+  ## A bad command line. `parseArgs` RAISES it instead of exiting, so the rule
+  ## is testable; `main` is what turns it into the CLI's stderr message and
+  ## non-zero exit.
+
+proc optionValue(argv: seq[string], i: var int,
+    arg: string): tuple[name, value: string] =
+  ## Splits one option into its name and its value. BOTH forms are accepted:
+  ## attached (`--name=value`, or `--name:value`) and space-separated
+  ## (`--name value`, which consumes the next argument).
+  var sep = -1
+  for j, c in arg:
+    if c == '=' or c == ':':
+      sep = j
+      break
+  if sep >= 0:
+    return (arg[0 ..< sep], arg[sep + 1 .. ^1])
+  if i + 1 >= argv.len:
+    raise newException(CliParseError, "missing value for " & arg & "; " & usage())
+  inc i
+  (arg, argv[i])
+
 proc parseArgs*(argv: seq[string]): tuple[provider, model, baseUrl,
-    prompt: string, sawProvider: bool] =
+    prompt: string, sawProvider, wantsHelp: bool] =
   ## The CLI's options and its one prompt, parsed so the rule is testable
   ## without a terminal. BOTH forms of every option are accepted:
   ## `--provider x` AND `--provider=x` (and `--provider:x`) — a CLI that only
   ## accepts one of the two is the bug, not a feature. A second positional
-  ## argument is an error, exactly as before.
+  ## argument is an error, exactly as before. `--help` sets `wantsHelp`
+  ## instead of exiting here, for the same reason.
   result.provider = "openrouter"
   result.model = ""
   result.baseUrl = ""
   result.prompt = ""
   result.sawProvider = false
+  result.wantsHelp = false
   var sawPrompt = false
   var i = 0
   while i < argv.len:
     let arg = argv[i]
     if arg == "--help" or arg == "-h":
-      stdout.writeLine(usage())
-      quit(0)
-    if arg.startsWith("--provider"):
-      let (key, value) = block:
-        if arg.contains('='):
-          let parts = arg.split('=', 1)
-          (parts[0], parts[1])
-        elif arg.contains(':'):
-          let parts = arg.split(':', 1)
-          (parts[0], parts[1])
-        elif i + 1 < argv.len:
-          inc i
-          (arg, argv[i])
-        else:
-          fatal("missing value for " & arg & "; " & usage())
-      if key == "--provider":
+      result.wantsHelp = true
+    elif arg.startsWith("--"):
+      let (name, value) = optionValue(argv, i, arg)
+      case name
+      of "--provider":
         result.provider = value
         result.sawProvider = true
-      elif key == "--model":
-        result.model = value
-      elif key == "--base-url":
-        result.baseUrl = value
+      of "--model": result.model = value
+      of "--base-url": result.baseUrl = value
       else:
-        fatal("unknown option " & key & "; " & usage())
-    elif arg.startsWith("--model"):
-      let (key, value) = block:
-        if arg.contains('='):
-          let parts = arg.split('=', 1)
-          (parts[0], parts[1])
-        elif arg.contains(':'):
-          let parts = arg.split(':', 1)
-          (parts[0], parts[1])
-        elif i + 1 < argv.len:
-          inc i
-          (arg, argv[i])
-        else:
-          fatal("missing value for " & arg & "; " & usage())
-      result.model = value
-    elif arg.startsWith("--base-url"):
-      let (key, value) = block:
-        if arg.contains('='):
-          let parts = arg.split('=', 1)
-          (parts[0], parts[1])
-        elif arg.contains(':'):
-          let parts = arg.split(':', 1)
-          (parts[0], parts[1])
-        elif i + 1 < argv.len:
-          inc i
-          (arg, argv[i])
-        else:
-          fatal("missing value for " & arg & "; " & usage())
-      result.baseUrl = value
-    elif arg.startsWith("--"):
-      fatal("unknown option " & arg & "; " & usage())
+        raise newException(CliParseError,
+          "unknown option " & name & "; " & usage())
     else:
       if sawPrompt:
-        fatal("expected one prompt argument; " & usage())
+        raise newException(CliParseError,
+          "expected one prompt argument; " & usage())
       result.prompt = arg
       sawPrompt = true
     inc i
 
 proc main() =
-  let parsed = parseArgs(commandLineParams())
+  let parsed = block:
+    try:
+      parseArgs(commandLineParams())
+    except CliParseError as e:
+      fatal(e.msg)
+  if parsed.wantsHelp:
+    stdout.writeLine(usage())
+    quit(0)
   let spec = specOf(parsed.provider)
   let start = resolveStartModel(spec.id, parsed.model, parsed.sawProvider)
   let chosen = specOf(start.provider)
