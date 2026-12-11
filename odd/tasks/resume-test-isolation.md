@@ -64,6 +64,26 @@ regression: the test's own isolation is weak. This slice fixes it.
 | R4 | The `/new` test's PATH assertion uses `sessionsDir(root)` instead of the old workspace-local path | S1 | inline, RED→GREEN | `fix(tests): the /new test's path assertion uses the global home too` |
 | R5 | Docs: README + AGENTS.md + ROADMAP row + this record's Evidence and close | S1 | inline | `docs(resume-test-isolation): #31 leaves Remaining — the tests write in the global home` |
 
+## Evidence
+
+The gate ran with `PATH="$HOME/.local/share/grabnim/current/bin:$PATH"` and
+`TMPDIR="$HOME/tmp-nim"`.
+
+- **R1** — the test writes sessions in `sessionsDir(root)` instead of the
+  workspace-local dir, and the gate runs with both a fresh and a long-lived
+  TMPDIR. The reproduction that used to show `SIGSEGV: Illegal storage access`
+  now shows `1 OK, 0 FAILED` with both.
+- **R2** — the packaging test restores `NEOPI_RUNTIME_DIR` in its `finally`
+  (it was poisoning every later test with `runtime entry not found`).
+- **R3** — the other session-writing tests (`listSessions`, the completion
+  test) write in the global home too.
+- **R4** — the `/new` test's PATH assertion uses `sessionsDir(root)` instead of
+  the old workspace-local path.
+- **The full gate** — 292/292 OK with BOTH a fresh TMPDIR and the long-lived
+  one (`FRESH_EXIT=0`, `LONG_EXIT=0`).
+
+## Log
+
 ## Design
 
 - **The test writes sessions in the GLOBAL home** (`sessionsDir(root)`), which
