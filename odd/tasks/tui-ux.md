@@ -179,7 +179,7 @@ commits"); a task closes only with one.
 | ID | Task | Spec | Route | Commit |
 |---|---|---|---|---|
 | T7 | Transcript search: `setSearch`/`nextSearch`/`clearSearch` bound to a search mode. It is the same family as T4 (transcript keys with the editor focused) and could fold into it | S3 | worker | `feat(tui): the transcript search mode` |
-| T10 | The UX regression gate: canvas + FakeBackend assertions over the chrome, extending `bench/tui_bench.nim`. ODD requires checks per task regardless; this task is the standing gate, not a substitute | S1 | inline | `test(tui): the interface has a regression gate` |
+| T10 | **DONE (#25).** The UX regression gate: canvas + FakeBackend assertions over the chrome. The four tests assert the PRESENTED frame, not widget state: the chrome's block order top to bottom (header, transcript, above-editor widget, rule, below-editor widget, notify, status, footer), the composer's rule surviving every chrome block, the footer's memoized totals following a NAVIGATE, and the model picker REPLACING the composer block rather than painting over it. The `TuiFakeBackend` gained a `width` (the picker's header is 78 chars, so a 40-column frame measures truncation instead of layout). Not folded into `bench/tui_bench.nim`: the bench measures time, this asserts paint, and mixing them would make an assertion failure look like a performance regression. Verified by MUTATION: painting the footer before the status rows fails `statusAt < footerAt`; reverted clean. 307/307 tests OK | S1 | inline | `test(tui): the interface has a regression gate` |
 
 Not in this slice, recorded so nobody re-derives them: the custom editor
 component and the animated overlay content are **L2** (deferred, trigger

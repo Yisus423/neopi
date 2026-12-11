@@ -116,9 +116,14 @@ type
       ## The terminal's rows. 0 keeps the harness's ten, which is what most of
       ## these tests want; the model picker's WINDOW needs a taller one, since a
       ## ten-row screen cannot show ten rows plus the block's own lines.
+    width: int
+      ## The terminal's columns. 0 keeps the harness's forty; the model picker's
+      ## header is 78 characters, so a stack assertion over it needs room or it
+      ## measures the truncation instead of the layout.
 
 method size(backend: TuiFakeBackend): Size =
-  size(40, if backend.height > 0: backend.height else: 10)
+  size(if backend.width > 0: backend.width else: 40,
+    if backend.height > 0: backend.height else: 10)
 
 method readEvent(backend: TuiFakeBackend, timeoutMs: int): UiEvent =
   if backend.events.len == 0:
@@ -129,13 +134,14 @@ method readEvent(backend: TuiFakeBackend, timeoutMs: int): UiEvent =
 method present(backend: TuiFakeBackend, frame: Canvas) =
   backend.frames.add frame.plainText
 
-proc wireFakeApp(state: ptr TuiState, height = 0): TuiFakeBackend =
+proc wireFakeApp(state: ptr TuiState, height = 0,
+    width = 0): TuiFakeBackend =
   ## Assemble the app the way `tuiLoop` does, on a fake backend: `buildScreen`
   ## wires the state, the input takes the focus (the composer owns the keys at
   ## start, which is what makes a key reach it through the app's dispatch) and
   ## the caller adds the callbacks with `wireApp`. Without production's
   ## assembly there is no queue, no dispatch and no frame.
-  result = TuiFakeBackend(height: height)
+  result = TuiFakeBackend(height: height, width: width)
   let screen = buildScreen(state)
   state[].app = newApp(result, screen)
   state[].app.focus(Widget(state[].inputW))
@@ -3491,5 +3497,161 @@ suite "the tool rows":
       # object — the round trip through a Lua table cannot promise any of that.
       check $sess.history()[2].toolArgs == $expected
     finally:
+      removeDir(root)
+      removeFile(path)
+
+suite "the UX regression gate":
+  # The standing gate T10 asks for: the chrome's ORDER on a PRESENTED frame,
+  # not on a canvas the test painted by hand. `bench/tui_bench.nim`'s own
+  # self-check caught a regression that the unit tests did not, because those
+  # asserted the widgets' state and this asserts what a terminal would show.
+  test "the presented frame stacks the chrome top to bottom":
+    let root = freshWorkspace("neopi-tp-ux-gate")
+    let path = freshSessionPath("ux-gate")
+    try:
+      let sess = newSession(path)
+      sess.append SessionEntry(kind: ekUser, text: "GATEUSER")
+      sess.append SessionEntry(kind: ekAssistant, text: "GATEASSISTANT",
+        model: "m", provider: "p", usageInput: 3, usageOutput: 5,
+        stopReason: "stop")
+      var st = initTuiState("gatemodel", "gatemodel", sess, root)
+      let backend = wireFakeApp(addr st, height = 20, width = 80)
+      st.chrome.setHeader(@["GATEHEADER"])
+      st.chrome.setWidget("gate-above", @["GATEABOVE"], wpAboveEditor)
+      st.chrome.setWidget("gate-below", @["GATEBELOW"], wpBelowEditor)
+      st.chrome.setStatus("gate", "GATESTATUS")
+      st.chrome.setNotify("GATENOTIFY", nlWarning)
+      seedTranscript(addr st)
+      presentApp(addr st, force = true)
+
+      check backend.frames.len > 0
+      let frame = backend.frames[^1]
+      let headerAt = frame.find("GATEHEADER")
+      let userAt = frame.find("GATEUSER")
+      let assistantAt = frame.find("GATEASSISTANT")
+      let aboveAt = frame.find("GATEABOVE")
+      let ruleAt = frame.find("──")
+      let belowAt = frame.find("GATEBELOW")
+      let notifyAt = frame.find("GATENOTIFY")
+      let statusAt = frame.find("GATESTATUS")
+      let footerAt = frame.find("gatemodel/gatemodel")
+
+      # Every block reached the frame: a chrome block that renders nowhere is
+      # the failure mode these assertions exist for.
+      check headerAt >= 0
+      check userAt >= 0
+      check assistantAt >= 0
+      check aboveAt >= 0
+      check ruleAt >= 0
+      check belowAt >= 0
+      check notifyAt >= 0
+      check statusAt >= 0
+      check footerAt >= 0
+
+      # And in the order `paint` promises.
+      check headerAt < userAt
+      check userAt < assistantAt
+      check assistantAt < aboveAt
+      check aboveAt < ruleAt
+      check ruleAt < belowAt
+      check belowAt < notifyAt
+      check notifyAt < statusAt
+      check statusAt < footerAt
+    finally:
+      removeDir(root)
+      removeFile(path)
+
+  test "the composer's rule survives a frame with every chrome block set":
+    # The regression the bench's self-check caught: a block that reaches the
+    # rule's own row eats the composer's separator. It is asserted on the
+    # PRESENTED frame, which is where it was invisible before.
+    let root = freshWorkspace("neopi-tp-ux-rule")
+    let path = freshSessionPath("ux-rule")
+    try:
+      var st = initTuiState("p", "m", nil, root)
+      let backend = wireFakeApp(addr st, height = 20, width = 80)
+      st.chrome.setHeader(@["H1", "H2", "H3"])
+      st.chrome.setStatus("a", "S1")
+      st.chrome.setStatus("b", "S2")
+      st.chrome.setWidget("above", @["A1", "A2"], wpAboveEditor)
+      st.chrome.setWidget("below", @["B1", "B2"], wpBelowEditor)
+      st.chrome.setNotify("N1", nlInfo)
+      presentApp(addr st, force = true)
+      check backend.frames.len > 0
+      let frame = backend.frames[^1]
+      let lines = frame.split('\n')
+      var ruleRow = -1
+      for i, line in lines:
+        if "──" in line: ruleRow = i
+      check ruleRow > 0
+      # The input is the row right below the rule, and it is empty here, so the
+      # row above the rule must be the last line of the above-editor widget.
+      check "A2" in lines[ruleRow - 1]
+      # The transcript kept at least one row: the chrome may not eat it whole.
+      check ruleRow >= 3
+    finally:
+      removeDir(root)
+      removeFile(path)
+
+  test "the footer's totals are the branch's on the presented frame":
+    let root = freshWorkspace("neopi-tp-ux-footer")
+    let path = freshSessionPath("ux-footer")
+    try:
+      let sess = newSession(path)
+      sess.append SessionEntry(kind: ekUser, text: "one")
+      sess.append SessionEntry(kind: ekAssistant, text: "first", model: "m",
+        provider: "p", usageInput: 10, usageOutput: 4, stopReason: "stop")
+      var st = initTuiState("prov", "themodel", sess, root)
+      let backend = wireFakeApp(addr st, height = 20, width = 80)
+      seedTranscript(addr st)
+      presentApp(addr st, force = true)
+      check backend.frames.len > 0
+      check "prov/themodel | in 10 | out 4" in backend.frames[^1]
+
+      # A NAVIGATE moves the branch tip: the presented footer must follow, and
+      # this is the path where a memoized total goes stale.
+      sess.navigateTo(1)
+      presentApp(addr st, force = true)
+      check "prov/themodel | in 0 | out 0" in backend.frames[^1]
+    finally:
+      removeDir(root)
+      removeFile(path)
+
+  test "an open model picker REPLACES the composer block, not paints over it":
+    # The one branch that takes the layout over. Asserted on the frame because
+    # the failure is visual: a picker painted ON the composer leaves both, and
+    # the unit tests (which read the picker's fields) cannot see it.
+    clearProviderEnv()
+    let configDir = freshConfig("neopi-tp-ux-picker")
+    let root = freshWorkspace("neopi-tp-ux-picker")
+    let path = freshSessionPath("ux-picker")
+    try:
+      let specs = configuredForTests()
+      let fake = newFakeTransport()
+      queueCatalog(fake, specs, "fresh")
+      let sess = newSession(path)
+      let ext = newExtensibility(root, none(Provider), sess)
+      let L = ext.bus.state
+      var st = initTuiState("openai", "first", sess, root)
+      exposeUi(L)
+      loadRuntimeEntry(L)
+      let backend = wireFakeApp(addr st, height = 20, width = 80)
+      exposeTuiSink(L, addr st, "first")
+      wireApp(addr st, L, st.app)
+      st.catalogTransport = fake
+      typeText(backend, addr st, "/model")
+      pressKey(backend, addr st, keyEnter)
+      check not st.picker.isNil
+      presentApp(addr st, force = true)
+      let frame = backend.frames[^1]
+      # The picker's own header and key hint are on the frame...
+      check "Only showing models from configured providers. " &
+        "Use /login to add providers." in frame
+      check "Enter to select" in frame
+      # ...and the composer's rule is GONE with it, which is what "replaces"
+      # means. The chrome footer is the picker block's own last line.
+      check "──" notin frame
+    finally:
+      removeDir(configDir)
       removeDir(root)
       removeFile(path)
