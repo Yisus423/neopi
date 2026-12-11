@@ -179,6 +179,12 @@ type
       ## IT owns the bottom of the screen in pi's order — header, the filter
       ## input, the rows, the counter, the detail, the notice, the keys — and
       ## neopi paints none of that chrome itself.
+      ##
+      ## This is the ONE owner of the block. `TuiState.picker` used to mirror
+      ## it, and `buildScreen` created this root without reading the mirror, so
+      ## a rebuilt screen silently dropped an open picker. `TuiState.picker` is
+      ## now a proc reading this field, which keeps every call site and makes
+      ## the duplicate inexpressible: there is no field left to assign.
 
 const composerRows* = 2
   ## The rule and the input, the fixed pair the composer occupies.
@@ -576,11 +582,15 @@ type
       ## The stored default a fresh session starts on, as `"<provider>/<id>"`:
       ## read once at start and moved by Ctrl+S in the model picker. Empty when
       ## the settings carry none.
-    picker*: Picker
-      ## The live model-picker block, or nil when no model picker is open. It
-      ## owns the composer as its `input` child, so the search field is still
-      ## the composer (there is no second input) and the block can paint it in
-      ## pi's position.
+
+proc picker*(state: TuiState): Picker =
+  ## The open model-picker block, or nil when no model picker is open. It is
+  ## READ from `NeopiScreen`, the only owner (ROADMAP #36), so a rebuilt screen
+  ## can never disagree with the state, and the duplication is inexpressible:
+  ## there is no field to assign. The block owns the composer as its `input`
+  ## child, so the search field is still the composer (there is no second
+  ## input) and the block can paint it in pi's position.
+  if state.screen.isNil: nil else: state.screen.picker
 
 proc terminalTitleWriter(text: string) =
   ## The default title sink: OSC 2, the sequence a terminal reads to name its
@@ -861,7 +871,10 @@ proc buildScreen*(state: ptr TuiState): Widget =
   seedTranscript(state)
   let screen = NeopiScreen(transcriptW: state[].transcriptW,
     inputW: state[].inputW, footerW: state[].footerW, menu: nil,
-    chrome: state[].chrome)
+    chrome: state[].chrome, picker: state[].picker)
+    ## The picker is carried over from the screen being REPLACED: it is the one
+    ## owner (ROADMAP #36), so a rebuild without this line would drop an open
+    ## picker and leave the state pointing at a block no frame paints.
   state[].screen = screen
   result = Widget(screen)
 
@@ -1262,7 +1275,8 @@ proc clearModelPickerData(state: ptr TuiState) =
   state[].pickerModels = @[]
   state[].pickerModelSource = @[]
   state[].modelCatalogRefreshed = false
-  state[].picker = nil
+  # No copy to drop: `state.picker` IS `screen.picker` (ROADMAP #36), so
+  # clearing the owner is the whole reset.
   if not state[].screen.isNil:
     state[].screen.picker = nil
 
@@ -1337,8 +1351,6 @@ proc updatePickerFields(state: ptr TuiState) =
       detail = "Model Name: " & name
   state[].picker.detail = detail
   state[].picker.menu = state[].menu
-  if not state[].screen.isNil:
-    state[].screen.picker = state[].picker
 
 proc updatePickerSearch(state: ptr TuiState) =
   ## Narrow the open picker from the composer's text. A picker keeps only its
@@ -1715,13 +1727,12 @@ proc openModel(state: ptr TuiState) =
   # (`model-selector.ts:115`), the counter, the `Model Name:` line and the keys
   # are `muted` (`:347,:363`), and the refresh notice is `success` (`:368`).
   # nimterm's theme already carries every one of them.
-  state[].picker = newPicker(input = Widget(state[].inputW),
-    header = modelPickerHeader, keys = modelPickerKeys,
-    headerStyle = currentTheme.warning, counterStyle = currentTheme.muted,
-    detailStyle = currentTheme.muted, noticeStyle = currentTheme.success,
-    keysStyle = currentTheme.muted)
   if not state[].screen.isNil:
-    state[].screen.picker = state[].picker
+    state[].screen.picker = newPicker(input = Widget(state[].inputW),
+      header = modelPickerHeader, keys = modelPickerKeys,
+      headerStyle = currentTheme.warning, counterStyle = currentTheme.muted,
+      detailStyle = currentTheme.muted, noticeStyle = currentTheme.success,
+      keysStyle = currentTheme.muted)
   let cached = restoreCatalog()
   if cached.len > 0:
     setModelPickerRows(state, cached)

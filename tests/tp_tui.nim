@@ -2029,6 +2029,45 @@ suite "the /model builtin":
       removeDir(root)
       removeFile(path)
 
+  test "a rebuilt screen keeps the open picker: the block has ONE owner":
+    # The single-source-of-truth rule (#36), asserted where it bites: the
+    # picker used to live on the state AND on the screen, and `buildScreen`
+    # created the root with `picker = nil` without reading the state. A rebuild
+    # (the bench does one, and so does anything that re-wires the tree) then
+    # painted a frame with NO picker while the state still held one — the
+    # duplicate made it expressible, not merely redundant.
+    clearProviderEnv()
+    let configDir = freshConfig("neopi-tp-picker-owner")
+    let root = freshWorkspace("neopi-tp-picker-owner")
+    let path = freshSessionPath("picker-owner")
+    try:
+      let specs = configuredForTests()
+      let fake = newFakeTransport()
+      queueCatalog(fake, specs, "fresh")
+      let sess = newSession(path)
+      let ext = newExtensibility(root, none(Provider), sess)
+      let L = ext.bus.state
+      var st = initTuiState("openai", "first", sess, root)
+      exposeUi(L)
+      loadRuntimeEntry(L)
+      let backend = wireFakeApp(addr st, height = 20, width = 80)
+      exposeTuiSink(L, addr st, "first")
+      wireApp(addr st, L, st.app)
+      st.catalogTransport = fake
+      typeText(backend, addr st, "/model")
+      pressKey(backend, addr st, keyEnter)
+      check not st.picker.isNil
+
+      # Rebuild the tree the way a fresh screen does, keeping the state.
+      discard buildScreen(addr st)
+      check st.screen.picker == st.picker
+      presentApp(addr st, force = true)
+      check "Enter to select" in backend.frames[^1]
+    finally:
+      removeDir(configDir)
+      removeDir(root)
+      removeFile(path)
+
   test "an empty cache whose refreshes all fail opens no empty menu":
     clearProviderEnv()
     let configDir = freshConfig("neopi-tp-tui-model-empty")
