@@ -1,0 +1,33 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    # Linux-only on purpose: `nimble release` links LuaJIT from source and the
+    # test environment assumes Linux (README, "Known limits").
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The suite runs bare `nim c` (the test task compiles instead of using
+      # `nimble build`), so the toolchain has to be on PATH; nimble is what
+      # resolves the pinned dependencies in neopi.nimble.
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: '2.2.12'
+
+      # The pins are git URLs and commits, so nimble fetches them here. This is
+      # the step that proves a fresh clone still resolves what the nimble says.
+      - name: Install dependencies
+        run: nimble install -y --depsOnly
+
+      # `nimble test` sets its own TMPDIR when it is unset (the project's /tmp is
+      # a small tmpfs; a runner's /tmp is plain disk, so the task's default is
+      # fine either way).
+      - name: Test
+        run: nimble test
