@@ -240,6 +240,26 @@ sink hands the app its events and lets it dispatch).
   spacing and the borders around blocks.
 - **Linux-only** — LuaJIT linking and the test environment assume Linux.
 
+## Non-goals for 0.1.0-alpha
+
+What this release deliberately does NOT promise. The list is part of the
+release because a release is a promise and this one is narrow:
+
+- **No Windows, no prebuilt binaries.** Linux x86_64 built from source; the
+  `nimble release` tarball is for the machine that built it.
+- **The Lua extension surface is not stable.** `neopi.on`/`fs`/`process`/
+  `provider`/`session`/`registerTool`/`registerCommand`/`ui` work and are
+  documented, but they are frozen only against real consumers, and there are
+  none outside this repo yet.
+- **No async API for Lua.** A handler cannot ask a question and act on the
+  answer in the same hook pass; the dialogs take a callback instead. The
+  suspendible turn is ROADMAP #29.
+- **No approval flow for tool calls.** The hook gate decides, but nothing in
+  the core asks before running a tool (ROADMAP #30).
+- **No keyless server URL.** `ollama`/`llamacpp` join `/model` only with a
+  credential of their own; the server URL has nowhere to live yet.
+- **No self-update, no plugin registry, no packaging beyond the tarball.**
+
 ## License
 
 MIT.
