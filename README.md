@@ -6,7 +6,7 @@ session, filesystem, process, and hook primitives; the agent loop and its
 tools live in `runtime/` Lua files that ship with the binary and are
 user-modifiable.
 
-**Status: alpha.** Private project, no releases yet. The Lua extension
+**Status: alpha.** Private project, first release pending. The Lua extension
 surface is complete (hooks, fs/process, registerTool, registerCommand, UI
 primitives); extensions load from `.neopi/init.lua` the nvim way — one
 config file you own, the `require` mechanism loads what it references.
@@ -16,7 +16,7 @@ config file you own, the `require` mechanism loads what it references.
 1. Build and test (Nim 2.2; the suite is self-contained):
 
    ```bash
-   nimble test                          # 285 Nim tests + 38 busted specs; the live check needs a key
+   nimble test                          # 309 Nim tests + 38 busted specs; the live check needs a key
    nim c -o:build/neopi src/neopi.nim   # the binary (print mode + the TUI)
    ```
 
@@ -218,11 +218,13 @@ sink hands the app its events and lets it dispatch).
 - **The stream mapping trusts the wire's tool-call index** — the accumulator
   grows to the index the gateway sends, so a hostile gateway could ask for a
   huge allocation.
-- **`--provider x` (space-separated) does not parse** — this CLI's `parseopt`
-  only binds a value attached with `=` or `:`; with a space the value arrives
-  as a positional argument and the run fails with "expected one prompt
-  argument". Pre-existing (verified against the previous build), not a
-  regression of the provider table: the attached form is the documented one.
+- **A big catalog costs ~10 MB of RSS while `/model` is open** — the model list
+  arrives as JSON and `std/json` builds a `JsonNode` tree to read it: with 437
+  models (a 32 KB payload) that is ~9 MB of nodes and lexer buffers for one
+  answer. The memory is released when the picker closes and the peak does not
+  grow with reopenings — it is bounded, not a leak. An event-based
+  `JsonParser` (or a direct-to-object parser) is the lever; the measurement
+  and the numbers live in ROADMAP #37.
 - **The credential file has no cross-process lock** — the write is atomic (a
   temp file plus a rename), so the file never corrupts, but two TUIs logging in
   at the same instant can lose one write. The first concurrent consumer, or
@@ -231,8 +233,11 @@ sink hands the app its events and lets it dispatch).
   inside the workspace pointing outside it is followed.
 - **The abort during a thinking pause** waits for the next delta (the
   cancel flag lands then); the deltas are usually flowing enough.
-- **No arg completions, no mouse, no themes** — the select list and the
-  transcript are plain; colors are hardcoded.
+- **No argument completions for a tool's own arguments** — the composer
+  completes `/commands`, and the transcript renders markdown through nimterm,
+  the mouse wheel and drag-selection work over the transcript, and the palette
+  follows the terminal or `NEOPI_THEME`; what is still plain is the select list's
+  spacing and the borders around blocks.
 - **Linux-only** — LuaJIT linking and the test environment assume Linux.
 
 ## License
