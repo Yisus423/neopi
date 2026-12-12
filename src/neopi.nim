@@ -10,7 +10,7 @@
 ## stderr and exit non-zero. Compile always with -o:build/neopi (never
 ## next-to-source).
 
-import std/[envvars, json, options, os, parseopt, strutils, syncio]
+import std/[envvars, json, options, os, strutils, syncio]
 import neopi/[authstore, extensibility, lua, provider, runtime_loader, session,
   settings, tui]
 

@@ -2029,6 +2029,68 @@ suite "the /model builtin":
       removeDir(root)
       removeFile(path)
 
+  test "escaping the model picker releases the whole catalog, not only the menu":
+    # The reported leak: `/model` loads the catalog in RAM and Esc left part of
+    # it behind. The menu and the picker block were checked, but the two SOURCE
+    # sequences the picker keeps beside them (`pickerSource` — one MenuItem per
+    # row — and its parallel `pickerText`) were not, and they are the big ones.
+    # Nineteen models is the number the report names, so it is the fixture.
+    clearProviderEnv()
+    let configDir = freshConfig("neopi-tp-model-leak")
+    let root = freshWorkspace("neopi-tp-model-leak")
+    let path = freshSessionPath("model-leak")
+    try:
+      let specs = configuredForTests()
+      # Nineteen cached rows under ONE provider: the catalog size the report
+      # names, held where the picker holds it.
+      var store = loadModelsStore()
+      var cached: seq[ModelInfo] = @[]
+      for i in 0 ..< 19:
+        cached.add ModelInfo(id: "leak-model-" & $i, name: "leak " & $i)
+      store.entries[specs[0].id] = CatalogEntry(models: cached, checkedAt: 1)
+      saveModelsStore(store)
+      let fake = newFakeTransport()
+      # Nineteen FRESH rows, not the usual one per provider: the refresh
+      # REPLACES the cached rows, so a one-row answer would mask the catalog the
+      # report is about and the leak assertion would measure nothing.
+      for spec in specs:
+        var data = newJArray()
+        for i in 0 ..< 19:
+          var row = newJObject()
+          row["id"] = %("leak-model-" & $i)
+          row["name"] = %("leak " & $i)
+          data.add row
+        var body = newJObject()
+        body["data"] = data
+        fake.canned(200, @[$body])
+      let sess = newSession(path)
+      let ext = newExtensibility(root, none(Provider), sess)
+      let L = ext.bus.state
+      var st = initTuiState(specs[0].id, "first", sess, root)
+      exposeUi(L)
+      loadRuntimeEntry(L)
+      let backend = wireFakeApp(addr st)
+      exposeTuiSink(L, addr st, "first")
+      wireApp(addr st, L, st.app)
+      st.catalogTransport = fake
+      typeText(backend, addr st, "/model")
+      pressKey(backend, addr st, keyEnter)
+      # The catalog is live in RAM: nineteen rows, not the one cached row the
+      # other test seeds.
+      check st.pickerModels.len >= 19
+
+      pressKey(backend, addr st, keyEscape)
+      # EVERY sequence the picker keeps must be released, not only the menu.
+      check st.pickerModels.len == 0
+      check st.pickerSource.len == 0
+      check st.pickerText.len == 0
+      check st.menu.isNil
+      check st.picker.isNil
+    finally:
+      removeDir(configDir)
+      removeDir(root)
+      removeFile(path)
+
   test "a rebuilt screen keeps the open picker: the block has ONE owner":
     # The single-source-of-truth rule (#36), asserted where it bites: the
     # picker used to live on the state AND on the screen, and `buildScreen`
