@@ -27,6 +27,15 @@ jobs:
       - name: Install the system LuaJIT the dev build links against
         run: sudo apt-get update && sudo apt-get install -y libluajit-5.1-dev
 
+      # busted is an IMPLICIT dependency: tests/busted_main.nim looks for it in
+      # the local luarocks tree (~/.luarocks/share/lua/5.1), which every dev
+      # machine has installed by hand and a runner does not. `--local` is what
+      # lands it in $HOME/.luarocks, where the runner reads.
+      - name: Install busted (the Lua specs' runner)
+        run: |
+          sudo apt-get install -y luarocks
+          luarocks --lua-version=5.1 install busted --local
+
       # The pins are git URLs and commits, so nimble fetches them here. This is
       # the step that proves a fresh clone still resolves what the nimble says.
       - name: Install dependencies
