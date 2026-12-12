@@ -240,7 +240,7 @@ sink hands the app its events and lets it dispatch).
   spacing and the borders around blocks.
 - **Linux-only** — LuaJIT linking and the test environment assume Linux.
 
-## Non-goals for 0.1.0-alpha
+## Non-goals for 0.0.1
 
 What this release deliberately does NOT promise. The list is part of the
 release because a release is a promise and this one is narrow:

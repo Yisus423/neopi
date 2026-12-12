@@ -1,4 +1,4 @@
-version       = "0.1.0"
+version       = "0.0.1"
 author        = "jesus"
 description   = "Minimal coding agent core: provider primitives + Lua extensibility"
 license       = "MIT"
@@ -53,7 +53,7 @@ task release, "Build the static release package (bin + share/neopi/runtime)":
   # ONCE per machine (cached in build/luajit/) and linked statically, so the
   # binary does not depend on a system-wide `libluajit-5.1.so.2` the user may
   # not have. The daily `nim c`/`nimble build` stays dynamic and fast.
-  const releaseVersion = "0.1.0"
+  const releaseVersion = "0.0.1"
   const luaJitCache = "build/luajit"
   if not existsEnv("TMPDIR"):
     putEnv("TMPDIR", getHomeDir() / "tmp-nim")
