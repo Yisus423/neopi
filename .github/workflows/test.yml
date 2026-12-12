@@ -21,6 +21,12 @@ jobs:
         with:
           nim-version: '2.2.12'
 
+      # The DEVELOPMENT build links the system's shared LuaJIT
+      # (`-l:libluajit-5.1.so.2`, see src/neopi/lua.nim). Only the release path
+      # builds LuaJIT from source and links it statically.
+      - name: Install the system LuaJIT the dev build links against
+        run: sudo apt-get update && sudo apt-get install -y libluajit-5.1-dev
+
       # The pins are git URLs and commits, so nimble fetches them here. This is
       # the step that proves a fresh clone still resolves what the nimble says.
       - name: Install dependencies
