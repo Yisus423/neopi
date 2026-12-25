@@ -128,4 +128,45 @@ function neopi.runCommand(input)
   error("unknown command /" .. name, 0)
 end
 
+--- Persist an extension-authored entry in the session (pi's appendEntry): it
+--- rides the branch and does NOT change the projection unless it carries
+--- `content`. `customType` tags it, and `data` is the free-form payload.
+--- @param customType string -- the extension's own tag
+--- @param data table? -- the payload to store verbatim
+function neopi.appendEntry(customType, data)
+  if type(customType) ~= "string" or customType == "" then
+    error("neopi.appendEntry expects (customType: string, data: table?)", 0)
+  end
+  neopi.session:append("custom", {customType = customType, data = data or {}})
+end
+
+--- The commands available to the user, each with its provenance (pi's
+--- getCommands): {name, description, source = "extension"}.
+--- @return table[] -- the commands, in registration order
+function neopi.getCommands()
+  local out = {}
+  for _, cmd in ipairs(commands) do
+    out[#out + 1] = {
+      name = cmd.name,
+      description = cmd.description,
+      source = "extension",
+    }
+  end
+  return out
+end
+
+--- Inject an extension-authored message into the session (pi's sendMessage):
+--- it travels as a `custom` entry, and a `content` makes the next request see
+--- it as a user-role message.
+--- @param message table -- {content = string, customType = string?}
+function neopi.sendMessage(message)
+  if type(message) ~= "table" or type(message.content) ~= "string" then
+    error("neopi.sendMessage expects ({content = string, customType = string?})", 0)
+  end
+  neopi.session:append("custom", {
+    customType = message.customType or "extension",
+    content = message.content,
+  })
+end
+
 return agent
