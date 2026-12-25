@@ -107,12 +107,11 @@ proc adapterItem*(entry: SessionEntry): nttranscript.TranscriptItem =
     result.title = "compaction"
     result.text = entry.summary
   of ekCustom:
-    # An extension-authored entry: its own tag is the title, and the
-    # `content` an injected message carries is what the transcript shows.
+    # An extension-authored entry: its own tag is the title, and the entry's
+    # own `content` (what an injected message carries) is what the transcript
+    # shows; `data` is the extension's payload and is never rendered here.
     result.title = entry.customType
-    if not entry.data.isNil and entry.data.hasKey("content") and
-        entry.data["content"].kind == JString:
-      result.text = entry.data["content"].getStr
+    result.text = entry.content
   else:
     discard
 

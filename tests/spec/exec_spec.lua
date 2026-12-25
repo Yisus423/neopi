@@ -35,4 +35,15 @@ describe("ROADMAP #39 E5: neopi.exec", function()
     assert.is_true(result.code ~= 0)
     assert.is_not_nil(result.stderr)
   end)
+
+  it("a child that floods stderr while stdout stays open does not hang", function()
+    -- The sequential readAll shape (stdout to EOF, then stderr) wedges on this:
+    -- the child blocks writing into the full stderr pipe while the host blocks
+    -- in the stdout read. Both pipes must be drained in one poll loop.
+    local result = neopi.exec("sh", {"-c",
+      "printf out; head -c 200000 /dev/zero | tr '\\0' e >&2"})
+    assert.are.equal(0, result.code)
+    assert.are.equal("out", result.stdout)
+    assert.are.equal(200000, #result.stderr)
+  end)
 end)

@@ -38,11 +38,13 @@ local function toMessages(entries)
       (firstKeptId == nil or e.id == nil or e.id >= firstKeptId)
     if kept and e.type == "toolResult" then
       messages[#messages + 1] = {role = "user", text = e.output or ""}
-    elseif kept and e.type == "custom" and e.data and e.data.content and
-        e.data.content ~= "" then
+    elseif kept and e.type == "custom" and e.content and
+        e.content ~= "" then
       -- A `custom` entry an extension injected to reach the model (pi's
-      -- custom_message): it contributes a user-role message.
-      messages[#messages + 1] = {role = "user", text = e.data.content}
+      -- custom_message): its OWN top-level `content` field contributes a
+      -- user-role message. `data` is the extension's payload and is never
+      -- projected, even when it carries a key named `content`.
+      messages[#messages + 1] = {role = "user", text = e.content}
     elseif kept and (e.type == "user" or e.type == "assistant") and e.text and
         e.text ~= "" then
       messages[#messages + 1] = {role = e.type, text = e.text}

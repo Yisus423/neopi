@@ -101,18 +101,29 @@ when defined(posix):
         raiseOSError(error)
     result = false
 
-  proc waitForReadable(fd: FileHandle) =
-    ## Wait a bounded few milliseconds for the child's output pipe.
+  proc waitForAny(fds: openArray[FileHandle]) =
+    ## Wait a bounded few milliseconds for ANY of the child's open pipes.
     var descriptors: posix.TFdSet = default(posix.TFdSet)
+    var highest: cint = -1
     posix.FD_ZERO(descriptors)
-    posix.FD_SET(fd, descriptors)
+    for fd in fds:
+      posix.FD_SET(fd, descriptors)
+      if cint(fd) > highest:
+        highest = cint(fd)
+    if highest < 0:
+      return
     var timeout = posix.Timeval(tv_sec: posix.Time(0),
       tv_usec: posix.Suseconds(PollTimeoutMs * 1000))
-    let ready = posix.select(cint(fd) + 1, addr descriptors, nil, nil, addr timeout)
+    let ready = posix.select(highest + 1, addr descriptors, nil, nil,
+      addr timeout)
     if ready < 0:
       let error = osLastError()
       if error != OSErrorCode(posix.EINTR):
         raiseOSError(error)
+
+  proc waitForReadable(fd: FileHandle) =
+    ## Wait a bounded few milliseconds for the child's output pipe.
+    waitForAny([fd])
 
   proc establishProcessGroup(pid: posix.Pid): posix.Pid =
     ## Return the child's own process-group id, or zero when it could not be
@@ -242,6 +253,67 @@ proc luaRun(L: LuaState): cint {.cdecl.} =
   result = 1
 
 const processRegistryKey = "neopi.process"
+const ExecStreamCap = 1024 * 1024
+  ## The most one stream of `neopi.exec` buffers (per stream, stdout and stderr
+  ## separately). Past the cap the bytes are drained and dropped, so a chatty
+  ## child neither blocks on a full pipe nor grows the host's memory without
+  ## bound.
+
+when defined(posix):
+  proc readExecChunk(fd: FileHandle, output: var string, cap: int): bool =
+    ## Read the bytes currently available from one child pipe without waiting,
+    ## keeping at most `cap` bytes in `output`. Returns true at EOF.
+    result = readAvailable(fd, output)
+    if output.len > cap:
+      output.setLen(cap)
+
+  proc execArgv(command: string, args: seq[string], workspaceRoot: string,
+      pump: Pump): tuple[stdout, stderr: string, code: int, aborted: bool] =
+    ## Run one argv command without a shell, draining BOTH pipes in the same
+    ## poll loop: a child that fills one pipe's buffer while the other stays
+    ## open can never wedge the host (the sequential readAll shape does). The
+    ## pump is consulted between polls, an abort kills the child's process
+    ## group, and each stream is capped so a chatty child cannot grow memory
+    ## without bound.
+    result = (stdout: "", stderr: "", code: -1, aborted: false)
+    let child = startProcess(command, args = args, workingDir = workspaceRoot,
+      options = {poUsePath, poDaemon})
+    try:
+      let outFd = child.outputHandle
+      let errFd = child.errorHandle
+      setNonBlocking(outFd)
+      setNonBlocking(errFd)
+      let pgid = establishProcessGroup(posix.Pid(child.processID()))
+      var outEof, errEof, exited = false
+      while true:
+        if not outEof:
+          outEof = readExecChunk(outFd, result.stdout, ExecStreamCap)
+        if not errEof:
+          errEof = readExecChunk(errFd, result.stderr, ExecStreamCap)
+        if not exited:
+          let code = child.peekExitCode()
+          if code != -1:
+            exited = true
+            result.code = code
+        if pumpAbort(pump) and not exited:
+          result.aborted = true
+          result.code = terminateProcessTree(child, pgid)
+          discard readExecChunk(outFd, result.stdout, ExecStreamCap)
+          discard readExecChunk(errFd, result.stderr, ExecStreamCap)
+          break
+        if outEof and errEof:
+          if exited:
+            break
+          os.sleep(PollTimeoutMs)
+        else:
+          var open: seq[FileHandle]
+          if not outEof:
+            open.add outFd
+          if not errEof:
+            open.add errFd
+          waitForAny(open)
+    finally:
+      child.close()
 
 proc luaExec(L: LuaState): cint {.cdecl.} =
   ## Lua-side `neopi.exec(command, args)`: run a command WITHOUT a shell — the
@@ -277,14 +349,21 @@ proc luaExec(L: LuaState): cint {.cdecl.} =
   let savedCwd = getCurrentDir()
   defer: setCurrentDir(savedCwd)
   try:
-    let p = startProcess(command, args = args,
-      workingDir = context.workspaceRoot, options = {poUsePath})
-    try:
-      stdout = p.outputStream.readAll()
-      stderr = p.errorStream.readAll()
-      code = p.waitForExit()
-    finally:
-      p.close()
+    when defined(posix):
+      let outcome = execArgv(command, args, context.workspaceRoot,
+        context.pump)
+      (stdout, stderr, code) = (outcome.stdout, outcome.stderr, outcome.code)
+      if outcome.aborted:
+        stderr.add (if stderr.len > 0: "\n" else: "") & "neopi.exec aborted"
+    else:
+      let p = startProcess(command, args = args,
+        workingDir = context.workspaceRoot, options = {poUsePath})
+      try:
+        stdout = p.outputStream.readAll()
+        stderr = p.errorStream.readAll()
+        code = p.waitForExit()
+      finally:
+        p.close()
   except OSError, IOError:
     stderr = getCurrentExceptionMsg()
     code = 127

@@ -88,8 +88,16 @@ type
     of ekCustom:
       customType*: string
         ## The extension's own tag for the entry.
+      content*: string
+        ## What the entry contributes to the model projection: a non-empty
+        ## `content` turns the entry into a user-role message (pi's custom
+        ## message). OPTIONAL in the file and empty by default, which is what
+        ## keeps an entry written before the field existed loading. It is a
+        ## field of its own so that a `data` payload which happens to carry a
+        ## `content` key stays inert (appendEntry's data never reaches the
+        ## model).
       data*: JsonNode
-        ## The extension's payload, verbatim.
+        ## The extension's payload, verbatim. Never projected.
 
   Session* = ref object
     ## A session tree: the loaded entries in file order, the JSONL file they
@@ -185,6 +193,7 @@ proc entryToJson*(entry: SessionEntry): JsonNode =
     result["tokensBefore"] = newJInt(entry.tokensBefore)
   of ekCustom:
     result["customType"] = newJString(entry.customType)
+    result["content"] = newJString(entry.content)
     result["data"] = if entry.data.isNil: newJObject() else: entry.data
 
 proc entryFromJson(node: JsonNode, line: int): SessionEntry =
@@ -224,6 +233,7 @@ proc entryFromJson(node: JsonNode, line: int): SessionEntry =
   of "custom":
     result = SessionEntry(kind: ekCustom, id: id, parentId: parentId,
       timestamp: timestamp, customType: reqString(node, "customType", line),
+      content: optString(node, "content"),
       data: optObject(node, "data"))
   else:
     raise newException(SessionError,

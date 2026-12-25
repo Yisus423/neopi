@@ -29,9 +29,9 @@ describe("ROADMAP #39 E5: la superficie de registro y estado", function()
     assert.are.equal("extension", found.source)
   end)
 
-  it("neopi.sendMessage inyecta un mensaje que el próximo turno ve", function()
-    -- El mensaje viaja como entrada custom con `content` (el mismo camino que
-    -- before_agent_start), así que la proyección lo vuelve un mensaje user.
+  it("neopi.sendMessage injects a message the next turn sees", function()
+    -- The message travels as a custom entry carrying `content` (the same path
+    -- as before_agent_start), so the projection turns it into a user message.
     local session = neopi.session
     local agent = require("agent")
     neopi.provider.setScripted({{text = "answer"}})
@@ -44,6 +44,30 @@ describe("ROADMAP #39 E5: la superficie de registro y estado", function()
       if e.type == "custom" and e.customType == "note" then found = e end
     end
     assert.is_not_nil(found)
-    assert.are.equal("remember this", found.data.content)
+    assert.are.equal("remember this", found.content)
+  end)
+
+  it("appendEntry data never reaches the model, not even a content key", function()
+    -- appendEntry stores its payload verbatim under `data`; only the entry's
+    -- own `content` field (what sendMessage and before_agent_start set) is
+    -- projected as a user message. A payload that happens to carry a `content`
+    -- key is inert.
+    local session = neopi.session
+    local agent = require("agent")
+    local seen = nil
+    neopi.on("context", function(payload)
+      seen = {}
+      for _, m in ipairs(payload.messages) do
+        seen[#seen + 1] = m.text
+      end
+    end)
+    neopi.appendEntry("audit-note", {content = "secret payload"})
+    neopi.provider.setScripted({{text = "ok"}})
+    session:append("user", {text = "ask"})
+    agent.runTurn(session, {model = "scripted"})
+    assert.is_not_nil(seen)
+    for _, text in ipairs(seen) do
+      assert.is_true(text ~= "secret payload")
+    end
   end)
 end)
