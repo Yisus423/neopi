@@ -4,7 +4,7 @@
 ## events: they are the model's own words, not the message text, so they
 ## never accumulate into it. The stream loop owns the end semantics: one
 ## seFinished after the done.
-import std/[json, strutils]
+import std/[json, parsejson, streams, strutils]
 import chronos
 import neopi/pump
 import neopi/wire
@@ -190,6 +190,102 @@ proc buildModelsRequest*(baseUrl, apiKey: string, etag = "",
   WireRequest(url: baseUrl & "/models", httpMethod: "GET",
     headers: modelsHeaders(apiKey, etag, lastModified), body: "")
 
+proc skipValue(p: var JsonParser) =
+  ## Skip one value of any kind, whatever its nesting: `parsejson`'s own
+  ## `skip` is private, so the catalog reader owns the little one it needs.
+  ## A scalar takes one event; a container recurses until its closing event.
+  case p.kind
+  of jsonObjectStart:
+    while true:
+      p.next()                      # the key, or the closing brace
+      if p.kind == jsonEof or p.kind == jsonObjectEnd:
+        break
+      p.next()                      # the value behind that key
+      if p.kind == jsonEof:
+        break
+      skipValue(p)
+  of jsonArrayStart:
+    while true:
+      p.next()
+      if p.kind == jsonEof or p.kind == jsonArrayEnd:
+        break
+      skipValue(p)
+  else:
+    discard
+
+proc parseModelsEvents(body: string): seq[ModelInfo] =
+  ## The event-based reader behind `parseModels` (ROADMAP #37). `parseJson`
+  ## builds a `JsonNode` tree — for a 437-model answer that is megabytes of
+  ## nodes and ordered tables to read two strings per row, and the tree is
+  ## garbage the moment the rows are extracted. This walks the same body with
+  ## `JsonParser` and keeps only the pair it needs, so the memory follows the
+  ## ROWS and not the tree.
+  ##
+  ## The shapes are the ones the tree made trivial and a hand-written reader
+  ## can get wrong: a `data` that is not an array, an entry whose `id` is not a
+  ## string (or is empty), a `name` that is null, and keys we do not know about
+  ## — including a nested object inside an entry, which has to be skipped
+  ## instead of ending the reader's object.
+  var p: JsonParser
+  p.open(newStringStream(body), "catalog.json")
+  defer: p.close()
+  p.next()
+  if p.kind != jsonObjectStart:
+    raise newException(ProviderError, "the model catalog has no data array")
+  var foundData = false
+  while true:
+    p.next()
+    if p.kind == jsonEof or p.kind == jsonObjectEnd:
+      break
+    if p.kind != jsonString:
+      # A valid object cannot have a non-string key; the lexer reports it.
+      raiseParseErr(p, "a key is not a string")
+    let key = p.str()
+    p.next()
+    if key == "data":
+      if p.kind != jsonArrayStart:
+        raise newException(ProviderError, "the model catalog has no data array")
+      foundData = true
+      while true:
+        p.next()
+        if p.kind == jsonEof:
+          break
+        if p.kind == jsonArrayEnd:
+          break
+        if p.kind != jsonObjectStart:
+          # A row that is not an object carries no id either: skip it whole,
+          # which is what the tree did by asking an object for `id` and getting
+          # nothing.
+          skipValue(p)
+          continue
+        var id = ""
+        var name = ""
+        while true:
+          p.next()
+          if p.kind == jsonEof:
+            break
+          if p.kind == jsonObjectEnd:
+            break
+          if p.kind != jsonString:
+            raiseParseErr(p, "a key is not a string")
+          let field = p.str()
+          p.next()
+          if field == "id" and p.kind == jsonString:
+            id = p.str()
+          elif field == "name" and p.kind == jsonString:
+            name = p.str()
+          else:
+            # A key we do not keep is skipped as a whole value: this is what
+            # lets an entry carry `created`, `context_length` or a nested
+            # object without the reader losing its place.
+            skipValue(p)
+        if id.len > 0:
+          result.add ModelInfo(id: id, name: name)
+    else:
+      skipValue(p)
+  if not foundData:
+    raise newException(ProviderError, "the model catalog has no data array")
+
 proc parseModels*(body: string): seq[ModelInfo] =
   ## The OpenAI-compatible catalog (`{"data": [{"id": "...", "name": "..."}]}`)
   ## → the models, in the endpoint's order: the id the wire addresses and the
@@ -199,20 +295,12 @@ proc parseModels*(body: string): seq[ModelInfo] =
   ## raises ProviderError: a failed catalog is never an empty catalog. Entries
   ## without a non-empty string id are skipped (the endpoint sometimes carries
   ## metadata-only rows).
-  var node: JsonNode
   try:
-    node = parseJson(body)
-  except JsonParsingError, CatchableError:
+    result = parseModelsEvents(body)
+  except ProviderError:
+    raise
+  except CatchableError:
     raise newException(ProviderError, "the model catalog is not valid JSON")
-  if node.kind != JObject or not node.hasKey("data") or
-      node["data"].kind != JArray:
-    raise newException(ProviderError, "the model catalog has no data array")
-  for entry in node["data"]:
-    let id = entry.field("id")
-    if id.kind == JString and id.getStr("").len > 0:
-      let name = entry.field("name")
-      result.add ModelInfo(id: id.getStr(),
-        name: if name.kind == JString: name.getStr() else: "")
 
 proc nextChunk(resp: WireResponse, pump: Pump,
     readTimeoutMs: int): Future[string] {.async: (raises: [CatchableError]).} =

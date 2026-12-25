@@ -470,6 +470,48 @@ suite "the openai model catalog":
     check models[1].id == "bare"
     check models[1].name == ""
 
+  test "the catalog parser reads the same from a streamed body as from a tree":
+    # ROADMAP #37: `parseModels` moves from `parseJson` (which builds a
+    # `JsonNode` tree, ~9 MB for a 437-model answer) to the event-based
+    # `JsonParser`, which reads each object and drops it. These are the shapes
+    # a hand-written reader can get WRONG even though the tree never did.
+    let body = """{"data": [
+      {"id": "a/b", "name": "Model \u00e9\nwith escapes", "extra": {"n": [1,2,3]}},
+      {"name": "no id here"},
+      {"id": ""},
+      {"id": 42, "name": "id is not a string"},
+      {"id": "last", "name": null}
+    ]}"""
+    let models = parseModels(body)
+    # Only the entries with a NON-EMPTY string id survive, in order: a name
+    # arrives decoded (escapes and unicode), a null name is empty, and an
+    # object nested inside an entry does not confuse the reader.
+    check models.len == 2
+    check models[0].id == "a/b"
+    check models[0].name == "Model \u00e9\nwith escapes".replace("\\u00e9", "é").replace("\\n", "\n")
+    check models[1].id == "last"
+    check models[1].name == ""
+
+  test "the catalog parser rejects what is not a data array":
+    expect ProviderError:
+      discard parseModels("not json at all")
+    expect ProviderError:
+      discard parseModels("{\"models\": []}")
+    expect ProviderError:
+      discard parseModels("{\"data\": {}}")
+    # A truncated body must not become a half catalog: the reader stops at
+    # the EOF and reports, unlike a tree parse that never started.
+    expect ProviderError:
+      discard parseModels("{\"data\": [{\"id\": \"trunc")
+
+  test "the catalog parser tolerates extra keys around and inside the data":
+    let models = parseModels(
+      "{\"object\": \"list\", \"data\": [{\"id\": \"x\", " &
+      "\"created\": 1700000000, \"name\": \"X\"}], \"meta\": {\"k\": 1}}")
+    check models.len == 1
+    check models[0].id == "x"
+    check models[0].name == "X"
+
   test "a stored validator goes back as a conditional request header":
     let fake = newFakeTransport()
     fake.canned(200, @["{\"data\": [{\"id\": \"a\"}]}"])
