@@ -1,4 +1,5 @@
 ## Tests for ROADMAP #27: the CLI's space-separated option values.
+import std/[os, strutils]
 import neopi
 import unittest2
 
@@ -56,3 +57,25 @@ suite "the CLI's option values":
     let parsed = parseArgs(@["--help"])
     check parsed.wantsHelp == true
     check parsed.prompt == ""
+
+  test "-v and --version are the same flag, and it does not ask for a prompt":
+    for args in [@["-v"], @["--version"]]:
+      let parsed = parseArgs(args)
+      check parsed.wantsVersion == true
+      check parsed.prompt == ""
+      check parsed.wantsHelp == false
+
+  test "the reported version is the one the package declares":
+    # The version lives in neopi.nimble, and the binary reports it: a release
+    # whose --version disagrees with its own package manifest is the kind of
+    # drift the tag/artifact mismatch already cost once. This test reads the
+    # manifest, so a bump that forgets the module fails here.
+    let manifest = readFile("neopi.nimble")
+    var declared = ""
+    for line in manifest.splitLines():
+      let s = line.strip()
+      if s.startsWith("version") and '=' in s and '"' in s:
+        declared = s.split('"')[1]
+        break
+    check declared.len > 0
+    check Version == declared

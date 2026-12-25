@@ -23,15 +23,19 @@ const DefaultModel* = "inclusionai/ling-3.0-flash-vl"
   ## The model a run falls back to when neither the CLI, nor the provider's own
   ## variable, nor the stored default says otherwise. Exported because it is part
   ## of the START's contract, and the rule that reads it is testable.
+
+const Version* = "0.0.1"
+  ## The version the binary reports for `-v`/`--version`. It is the one in
+  ## `neopi.nimble`, and `tests/tp_cli.nim` reads the manifest to hold the two
+  ## together: a release whose `--version` disagrees with its own package is the
+  ## drift a tag/artifact mismatch already cost once.
   ## The tp_real default (openrouter-flavored); override with --model or
   ## <PROVIDER>_MODEL.
 
 proc usage(): string =
   ## The help text, built from the provider TABLE so the list can never drift
   ## from what `--provider` accepts: every entry's id, the endpoint it targets
-  ## and the variable its key comes from (or that it needs none). The synopsis
-  ## spells the `=` form because that is the one this CLI parses — a
-  ## space-separated value arrives as a positional argument.
+  ## and the variable its key comes from (or that it needs none).
   var providers = ""
   for spec in knownProviders():
     let key = if spec.requiresKey: spec.envVar else: "keyless"
@@ -47,6 +51,8 @@ proc usage(): string =
     "                    " & DefaultModel & "\n" &
     "  --base-url <url>  overrides the endpoint — a gateway whose URL differs,\n" &
     "                    or one the table does not carry\n" &
+    "  -v, --version     print the version and exit\n" &
+    "  -h, --help        print this help and exit\n" &
     "\n" &
     "Providers:\n" & providers &
     "\n" &
@@ -243,25 +249,28 @@ proc optionValue(argv: seq[string], i: var int,
   (arg, argv[i])
 
 proc parseArgs*(argv: seq[string]): tuple[provider, model, baseUrl,
-    prompt: string, sawProvider, wantsHelp: bool] =
+    prompt: string, sawProvider, wantsHelp, wantsVersion: bool] =
   ## The CLI's options and its one prompt, parsed so the rule is testable
   ## without a terminal. BOTH forms of every option are accepted:
   ## `--provider x` AND `--provider=x` (and `--provider:x`) — a CLI that only
   ## accepts one of the two is the bug, not a feature. A second positional
-  ## argument is an error, exactly as before. `--help` sets `wantsHelp`
-  ## instead of exiting here, for the same reason.
+  ## argument is an error, exactly as before. `--help` and `-v`/`--version` set
+  ## their flag instead of exiting here, for the same reason.
   result.provider = "openrouter"
   result.model = ""
   result.baseUrl = ""
   result.prompt = ""
   result.sawProvider = false
   result.wantsHelp = false
+  result.wantsVersion = false
   var sawPrompt = false
   var i = 0
   while i < argv.len:
     let arg = argv[i]
     if arg == "--help" or arg == "-h":
       result.wantsHelp = true
+    elif arg == "--version" or arg == "-v":
+      result.wantsVersion = true
     elif arg.startsWith("--"):
       let (name, value) = optionValue(argv, i, arg)
       case name
@@ -289,6 +298,9 @@ proc main() =
       fatal(e.msg)
   if parsed.wantsHelp:
     stdout.writeLine(usage())
+    quit(0)
+  if parsed.wantsVersion:
+    stdout.writeLine("neopi " & Version)
     quit(0)
   let spec = specOf(parsed.provider)
   let start = resolveStartModel(spec.id, parsed.model, parsed.sawProvider)
