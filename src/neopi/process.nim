@@ -11,7 +11,7 @@
 ## is wired, the `process_run` hook can block a command (its reason becomes a
 ## Lua error) or rewrite it before execution.
 
-import std/[json, os, osproc]
+import std/[json, os, osproc, streams]
 import neopi/lua
 import neopi/pump
 from neopi/hooks import HookOutcome, lua_error
@@ -243,6 +243,60 @@ proc luaRun(L: LuaState): cint {.cdecl.} =
 
 const processRegistryKey = "neopi.process"
 
+proc luaExec(L: LuaState): cint {.cdecl.} =
+  ## Lua-side `neopi.exec(command, args)`: run a command WITHOUT a shell — the
+  ## argv an extension hands over already split (ROADMAP #39 E5, pi's
+  ## `pi.exec`). The workspace-confined shell runner is `neopi.process.run`;
+  ## this one exists because an argv runner never has to quote or escape.
+  ## Returns `{stdout, stderr, code}`. A command that cannot start reports a
+  ## non-zero code and the message on stderr instead of raising, which is what
+  ## a caller checking `code` expects.
+  let context = cast[ptr ProcessContext](lua_touserdata(L, luaUpvalueIndex(1)))
+  if context.isNil or lua_gettop(L) < 1 or lua_gettop(L) > 2 or
+      lua_type(L, 1) != luaTString:
+    raiseLuaError(L, "neopi.exec expects (command: string, args: table?)")
+  let command = $lua_tolstring(L, 1, nil)
+  var args: seq[string]
+  if lua_gettop(L) == 2:
+    if lua_type(L, 2) != luaTTable:
+      raiseLuaError(L, "neopi.exec expects args to be a table of strings")
+    let n = int(lua_objlen(L, 2))
+    for i in 1 .. n:
+      lua_rawgeti(L, 2.cint, i.cint)
+      if lua_type(L, -1) != luaTString:
+        lua_pop(L, 1)
+        raiseLuaError(L, "neopi.exec expects args to be a table of strings")
+      args.add $lua_tolstring(L, -1, nil)
+      lua_pop(L, 1)
+  var stdout, stderr = ""
+  var code = -1
+  # Nim's `startProcess` with a `workingDir` calls setCurrentDir BEFORE the
+  # spawn and restores it only on the success path — so a spawn that throws
+  # (a command that does not exist) leaves the PARENT's cwd changed. Restore
+  # it unconditionally, or the whole process inherits the leak (osproc.nim:1014).
+  let savedCwd = getCurrentDir()
+  defer: setCurrentDir(savedCwd)
+  try:
+    let p = startProcess(command, args = args,
+      workingDir = context.workspaceRoot, options = {poUsePath})
+    try:
+      stdout = p.outputStream.readAll()
+      stderr = p.errorStream.readAll()
+      code = p.waitForExit()
+    finally:
+      p.close()
+  except OSError, IOError:
+    stderr = getCurrentExceptionMsg()
+    code = 127
+  lua_createtable(L, 0, 3)
+  pushString(L, stdout)
+  lua_setfield(L, -2, "stdout")
+  pushString(L, stderr)
+  lua_setfield(L, -2, "stderr")
+  lua_pushinteger(L, code.lua_Integer)
+  lua_setfield(L, -2, "code")
+  result = 1
+
 proc exposeProcess*(L: LuaState, workspaceRoot: string,
     emit: proc (event: string, payload: JsonNode): HookOutcome {.closure.} = nil,
     pump: Pump = nil) =
@@ -270,6 +324,14 @@ proc exposeProcess*(L: LuaState, workspaceRoot: string,
   lua_pushcclosure(L, luaRun, 1)
   lua_setfield(L, -2, "run")
   lua_setfield(L, -2, "process")
+  lua_pop(L, 1)
+  # `neopi.exec` sits at the top level (pi's shape) and shares the context:
+  # the workspace root and the pump are the process's.
+  lua_getfield(L, luaGlobalsIndex, "neopi")
+  if lua_type(L, -1) == luaTTable:
+    lua_pushlightuserdata(L, cast[pointer](context))
+    lua_pushcclosure(L, luaExec, 1)
+    lua_setfield(L, -2, "exec")
   lua_pop(L, 1)
 
 proc setProcessPump*(L: LuaState, pump: Pump) =
