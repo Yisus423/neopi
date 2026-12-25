@@ -38,6 +38,11 @@ local function toMessages(entries)
       (firstKeptId == nil or e.id == nil or e.id >= firstKeptId)
     if kept and e.type == "toolResult" then
       messages[#messages + 1] = {role = "user", text = e.output or ""}
+    elseif kept and e.type == "custom" and e.data and e.data.content and
+        e.data.content ~= "" then
+      -- A `custom` entry an extension injected to reach the model (pi's
+      -- custom_message): it contributes a user-role message.
+      messages[#messages + 1] = {role = "user", text = e.data.content}
     elseif kept and (e.type == "user" or e.type == "assistant") and e.text and
         e.text ~= "" then
       messages[#messages + 1] = {role = e.type, text = e.text}
@@ -339,13 +344,46 @@ function agent.runTurn(session, config)
   local contextWindow = config.contextWindow or 128000
   local reserveTokens = config.reserveTokens or 16384
   local keepRecentTokens = config.keepRecentTokens or 20000
+  -- pi's prompt/context hooks (ROADMAP #39 E2): `before_agent_start` may
+  -- inject a message (persisted as a `custom` entry, sent to the LLM) and/or
+  -- rewrite the system prompt for this run; `context` may replace the message
+  -- list before each request.
+  local history = session:history()
+  local lastUser
+  for i = #history, 1, -1 do
+    if history[i].type == "user" then lastUser = history[i].text break end
+  end
+  local system = config.system
+  if type(neopi.emit) == "function" then
+    local ok, verdict = pcall(neopi.emit, "before_agent_start",
+      {prompt = lastUser or "", systemPrompt = system or ""})
+    if ok and type(verdict) == "table" then
+      if verdict.message ~= nil then
+        session:append("custom", {
+          customType = verdict.message.customType or "extension",
+          content = verdict.message.content or "",
+        })
+        history = session:history()
+      end
+      if type(verdict.systemPrompt) == "string" and verdict.systemPrompt ~= "" then
+        system = verdict.systemPrompt
+      end
+    end
+  end
+  local messages = toMessages(history)
+  if type(neopi.emit) == "function" then
+    local ok, verdict = pcall(neopi.emit, "context", {messages = messages})
+    if ok and type(verdict) == "table" and verdict.messages ~= nil then
+      messages = verdict.messages
+    end
+  end
   local request = {
     model = config.model,
-    messages = toMessages(session:history()),
+    messages = messages,
     tools = toolset.agentTools(),
   }
-  if config.system then
-    request.system = config.system
+  if system then
+    request.system = system
   end
   local response
   if type(config.onEvent) == "function" then
@@ -397,6 +435,9 @@ function agent.runTurn(session, config)
       compact(session, config.model, keepRecentTokens, contextTokens)
     end
   end
+  -- The system prompt the request actually carried (a before_agent_start
+  -- handler may have rewritten it): the caller can see what went out.
+  response.systemPrompt = system
   return response
 end
 

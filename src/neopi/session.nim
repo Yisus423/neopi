@@ -42,6 +42,10 @@ type
     ekAssistant = "assistant"
     ekToolResult = "toolResult"
     ekCompaction = "compaction"
+    ekCustom = "custom"
+      ## An extension-authored entry (pi's `appendEntry` / a custom message):
+      ## it rides the branch, does not change the projection, and carries its
+      ## own `customType` plus a free-form JSON payload.
 
   SessionEntry* = object
     ## One entry in the session tree. Base fields: `id` (1-based, increasing
@@ -81,6 +85,11 @@ type
     of ekCompaction:
       summary*: string
       firstKeptId*, tokensBefore*: int
+    of ekCustom:
+      customType*: string
+        ## The extension's own tag for the entry.
+      data*: JsonNode
+        ## The extension's payload, verbatim.
 
   Session* = ref object
     ## A session tree: the loaded entries in file order, the JSONL file they
@@ -174,6 +183,9 @@ proc entryToJson*(entry: SessionEntry): JsonNode =
     result["summary"] = newJString(entry.summary)
     result["firstKeptId"] = newJInt(entry.firstKeptId)
     result["tokensBefore"] = newJInt(entry.tokensBefore)
+  of ekCustom:
+    result["customType"] = newJString(entry.customType)
+    result["data"] = if entry.data.isNil: newJObject() else: entry.data
 
 proc entryFromJson(node: JsonNode, line: int): SessionEntry =
   ## Rebuild one entry from a parsed JSONL line. The `"type"` discriminator
@@ -209,6 +221,10 @@ proc entryFromJson(node: JsonNode, line: int): SessionEntry =
       timestamp: timestamp, summary: reqString(node, "summary", line),
       firstKeptId: reqInt(node, "firstKeptId", line),
       tokensBefore: reqInt(node, "tokensBefore", line))
+  of "custom":
+    result = SessionEntry(kind: ekCustom, id: id, parentId: parentId,
+      timestamp: timestamp, customType: reqString(node, "customType", line),
+      data: optObject(node, "data"))
   else:
     raise newException(SessionError,
       "line " & $line & ": unknown entry type \"" & typeStr & "\"")

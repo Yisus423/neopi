@@ -42,6 +42,61 @@ describe("agent.runTurn", function()
     assert.are.equal("stop", second.stopReason)
   end)
 
+  it("before_agent_start injects a message and rewrites the system prompt", function()
+    -- pi's before_agent_start: an extension returns a message (stored in the
+    -- session, sent to the LLM) and/or a systemPrompt for the run.
+    local session = neopi.session
+    local agent = require("agent")
+    neopi.provider.setScripted({
+      {text = "answer"},
+    })
+    local seen = {}
+    neopi.on("before_agent_start", function(payload)
+      seen.prompt = payload.prompt
+      seen.system = payload.systemPrompt
+      return {
+        message = {customType = "audit-x", content = "injected context"},
+        systemPrompt = "rewritten prompt",
+      }
+    end)
+    session:append("user", {text = "hi"})
+    local response = agent.runTurn(session, {model = "scripted", system = "base"})
+    assert.are.equal("answer", response.text)
+    assert.are.equal("hi", seen.prompt)
+    assert.are.equal("base", seen.system)
+    -- The injected message rides the session beside the user entry, and the
+    -- rewritten system prompt is the one the request carries.
+    local history = session:history()
+    local found = false
+    for _, e in ipairs(history) do
+      if e.type == "custom" and e.customType == "audit-x" then found = true end
+    end
+    assert.is_true(found)
+    assert.are.equal("rewritten prompt", response.systemPrompt)
+  end)
+
+  it("context edits the messages sent before each request", function()
+    local session = neopi.session
+    local agent = require("agent")
+    neopi.provider.setScripted({{text = "ok"}})
+    local dropped = false
+    neopi.on("context", function(payload)
+      local out = {}
+      for _, m in ipairs(payload.messages) do
+        if not (m.role == "user" and m.text == "drop me") then
+          out[#out + 1] = m
+        end
+      end
+      dropped = true
+      return {messages = out}
+    end)
+    session:append("user", {text = "keep me"})
+    session:append("user", {text = "drop me"})
+    local response = agent.runTurn(session, {model = "scripted"})
+    assert.are.equal("ok", response.text)
+    assert.is_true(dropped)
+  end)
+
   it("the steering drains after the turn's assistant entry and continues", function()
     -- The steering queued before the turn enters after the assistant
     -- append (pi's model) and asks for another turn — continueLoop true

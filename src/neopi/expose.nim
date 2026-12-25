@@ -700,10 +700,24 @@ proc luaSessionAppend(L: LuaState): cint {.cdecl.} =
       summary: payloadString(payload, "summary"),
       firstKeptId: payloadInt(payload, "firstKeptId"),
       tokensBefore: payloadInt(payload, "tokensBefore"))
+  of "custom":
+    # An extension-authored entry (ROADMAP #39): its own tag plus a free-form
+    # payload. `content`, when present, is what a `before_agent_start`
+    # injected message carries to the model; `data` is the rest.
+    if not payload.hasKey("customType") or
+        payload["customType"].kind != JString:
+      raiseLuaError(L, "the custom payload needs customType: string")
+    var data = newJObject()
+    if payload.hasKey("data") and payload["data"].kind == JObject:
+      data = payload["data"]
+    if payload.hasKey("content") and payload["content"].kind == JString:
+      data["content"] = payload["content"]
+    entry = SessionEntry(kind: ekCustom,
+      customType: payload["customType"].getStr, data: data)
   else:
     raiseLuaError(L,
       "unknown entry kind \"" & kind & "\" (user, assistant, toolResult, " &
-      "or compaction)")
+      "compaction, or custom)")
   try:
     s.append(entry)
   except CatchableError as e:

@@ -62,6 +62,7 @@ proc entryKindToItemKind(kind: EntryKind): nttranscript.TranscriptItemKind =
   of ekAssistant: nttranscript.tikAssistant
   of ekToolResult: nttranscript.tikTool
   of ekCompaction: nttranscript.tikStatus
+  of ekCustom: nttranscript.tikStatus
 
 proc toolRowTitle(entry: SessionEntry): string =
   ## How a tool call leads its row. pi's bash row begins with `$ <command>` — the
@@ -105,6 +106,13 @@ proc adapterItem*(entry: SessionEntry): nttranscript.TranscriptItem =
   of ekCompaction:
     result.title = "compaction"
     result.text = entry.summary
+  of ekCustom:
+    # An extension-authored entry: its own tag is the title, and the
+    # `content` an injected message carries is what the transcript shows.
+    result.title = entry.customType
+    if not entry.data.isNil and entry.data.hasKey("content") and
+        entry.data["content"].kind == JString:
+      result.text = entry.data["content"].getStr
   else:
     discard
 
