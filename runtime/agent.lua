@@ -457,12 +457,53 @@ function agent.compactNow(session, config)
   if type(config.model) ~= "string" or config.model == "" then
     error("agent.compactNow expects config.model", 0)
   end
+  -- pi's session_before_compact gate (ROADMAP #39 E3): a handler may cancel
+  -- the compaction, which leaves the session as it is and reports why.
+  if type(neopi.emit) == "function" then
+    local okGate, gate = pcall(neopi.emit, "session_before_compact",
+      {reason = config.reason or "manual"})
+    if okGate and type(gate) == "table" and gate.cancel == true then
+      return {ok = false, reason = "cancelled", summarized = 0,
+        tokensBefore = 0}
+    end
+  end
   local entries = session:history()
   local tokensBefore = contextEstimate(entries)
   local result = compactWithReason(session, config.model,
     config.keepRecentTokens or 20000, tokensBefore)
   result.tokensBefore = tokensBefore
   return result
+end
+
+--- Fire a session lifecycle event the host drives (ROADMAP #39 E3):
+--- `session_start` when a session opens, `session_shutdown` when it closes.
+--- A pure notification: the handlers observe it and their return values are
+--- not acted on here.
+--- @param reason string -- startup | new | resume for start; quit | new |
+---   resume for shutdown
+function agent.sessionStarted(reason)
+  if type(neopi.emit) == "function" then
+    pcall(neopi.emit, "session_start", {reason = reason})
+  end
+end
+
+function agent.sessionShutdown(reason)
+  if type(neopi.emit) == "function" then
+    pcall(neopi.emit, "session_shutdown", {reason = reason})
+  end
+end
+
+--- The session_before_switch gate: a handler returning {cancel = true} stops
+--- the switch (/new or /resume). Answers whether the switch may proceed.
+--- @param reason string -- "new" or "resume"
+--- @return boolean -- false when a handler cancelled it
+function agent.sessionBeforeSwitch(reason)
+  if type(neopi.emit) ~= "function" then return true end
+  local ok, gate = pcall(neopi.emit, "session_before_switch", {reason = reason})
+  if ok and type(gate) == "table" and gate.cancel == true then
+    return false
+  end
+  return true
 end
 
 --- The headless loop: drive one turn at a time until the model stops, the

@@ -1536,6 +1536,17 @@ proc startNewSession*(state: ptr TuiState, L: LuaState): string =
   ## is the line the command reports.
   if state[].root.len == 0:
     return "no workspace root to start a session in"
+  if L != nil:
+    let cancelled = block:
+      try:
+        let decision = evalJson(L,
+          "local ok, a = pcall(require, 'agent'); " &
+          "if ok and a.sessionBeforeSwitch then return a.sessionBeforeSwitch('new') else return true end")
+        decision.kind == JBool and not decision.getBool
+      except CatchableError:
+        false
+    if cancelled:
+      return "new session cancelled"
   let path = newSessionPath(state[].root)
   try:
     createDir(path.parentDir)
@@ -2704,6 +2715,26 @@ proc wireApp*(state: ptr TuiState, L: LuaState, app: var App) =
   # caller's ordering.
   state[].app = app
 
+proc emitAgentEvent(L: LuaState, event: string, reason: string) =
+  ## Fire a session lifecycle event the host drives (ROADMAP #39 E3). Calls
+  ## the runtime's `agent.sessionStarted`/`sessionShutdown`/... when the
+  ## runtime is loaded; a missing runtime or a failing call is not fatal —
+  ## the lifecycle event is observation, not a gate for these two.
+  if L.isNil: return
+  var run: string
+  if event == "session_start":
+    run = "local ok, a = pcall(require, 'agent'); " &
+      "if ok and a.sessionStarted then a.sessionStarted('" & reason & "') end"
+  elif event == "session_shutdown":
+    run = "local ok, a = pcall(require, 'agent'); " &
+      "if ok and a.sessionShutdown then a.sessionShutdown('" & reason & "') end"
+  else:
+    return
+  try:
+    runScript(L, run, "session-event")
+  except CatchableError:
+    discard
+
 proc tuiLoop*(sess: Session, L: LuaState, provider, model: string,
               root = ""): string =
   ## Run the TUI: nimterm's App is the loop owner; the send path runs the
@@ -2740,6 +2771,8 @@ proc tuiLoop*(sess: Session, L: LuaState, provider, model: string,
   app.focus(Widget(state.inputW))
   refreshFooter(addr state)
   wireApp(addr state, L, app)
+  emitAgentEvent(L, "session_start", "startup")
 
   app.run()
+  emitAgentEvent(L, "session_shutdown", "quit")
   return ""
