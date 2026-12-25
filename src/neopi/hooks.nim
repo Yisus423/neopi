@@ -41,12 +41,27 @@ type
     handlers: Table[string, seq[cint]]
 
   HookOutcome* = object
-    ## Result of one emit pass: whether the event is allowed, why it was
-    ## blocked, and the rewritten payload when a handler patched it.
+    ## Result of one emit pass. The core shape is `allowed`/`reason`/`patched`/
+    ## `payload` (what `tool_call`, `tool_result`, `process_run` and
+    ## `stream_text` read); the other fields are the per-event shape ROADMAP
+    ## #39 gives the newer events — a table return from a handler may carry any
+    ## of them and only the event that reads it acts on it.
     allowed*: bool
     reason*: string
     patched*: bool
     payload*: JsonNode
+    message*: JsonNode
+      ## `before_agent_start`: a message the extension injects into the run.
+    systemPrompt*: string
+      ## `before_agent_start`: the system prompt rewritten for this run.
+    messages*: JsonNode
+      ## `context`: the message list an extension wants sent instead.
+    cancel*: bool
+      ## `session_before_*`: cancel the operation the event precedes.
+    entries*: JsonNode
+      ## A turn boundary's draft entries (turn_end, agent_before_settle).
+    continueRun*: bool
+      ## A turn boundary's request for one more provider request.
 
 const busRegistryKey* = "neopi.bus"
   ## The Lua registry key under which the bus pointer travels, so the
@@ -85,11 +100,14 @@ proc newHookBus*(hardened = true): HookBus =
 
 proc emit*(bus: HookBus, event: string, payload: JsonNode): HookOutcome =
   ## Fire every handler registered for `event` in registration order. The
-  ## first return value drives the verdict: `false` blocks (a string second
-  ## value, when present, is the reason), a table rewrites (it becomes
-  ## `payload`), and `true`, `nil`, or nothing allows the event unchanged.
-  ## Any blocked outcome stops the pass immediately. A Lua error inside a
-  ## handler aborts only that handler's contribution.
+  ## handler's return values are read as a verdict in the event's own shape
+  ## (ROADMAP #39): the four original hooks take `false` to block (a second
+  ## string value is the reason) and a table to patch `payload`, while a
+  ## table may also carry the per-event fields — `message` and `systemPrompt`
+  ## for before_agent_start, `messages` for context, `cancel` for a session
+  ## gate, `entries`/`continueRun` for a turn boundary. Any blocked outcome
+  ## stops the pass immediately. A Lua error inside a handler aborts only
+  ## that handler's contribution.
   result = HookOutcome(allowed: true)
   let registered = bus.handlers.getOrDefault(event)
   if registered.len == 0:
@@ -114,6 +132,19 @@ proc emit*(bus: HookBus, event: string, payload: JsonNode): HookOutcome =
         if kind == luaTTable:
           result.patched = true
           result.payload = jsonOfStack(L, -2)
+          # The per-event fields ride the same return table (ROADMAP #39); a
+          # handler that only patches leaves them unset.
+          let tbl = result.payload
+          if tbl.kind == JObject:
+            if tbl.hasKey("message"): result.message = tbl["message"]
+            if tbl.hasKey("systemPrompt") and tbl["systemPrompt"].kind == JString:
+              result.systemPrompt = tbl["systemPrompt"].getStr()
+            if tbl.hasKey("messages"): result.messages = tbl["messages"]
+            if tbl.hasKey("cancel") and tbl["cancel"].kind == JBool:
+              result.cancel = tbl["cancel"].getBool()
+            if tbl.hasKey("entries"): result.entries = tbl["entries"]
+            if tbl.hasKey("continueRun") and tbl["continueRun"].kind == JBool:
+              result.continueRun = tbl["continueRun"].getBool()
         lua_pop(L, 2)
       elif lua_gettop(L) > 0:
         # Defensive: stray results allow the event unchanged.

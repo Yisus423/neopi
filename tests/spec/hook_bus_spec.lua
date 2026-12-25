@@ -84,3 +84,69 @@ describe("pi's hook-shaped examples, ported", function()
     assert.is_nil(neopi.session.setLabel)
   end)
 end)
+
+describe("ROADMAP #39: the verdict has a per-event shape", function()
+  -- pi's events return a value that means what THAT event needs: a message
+  -- and a system prompt for before_agent_start, a message list for context,
+  -- a cancel for the session gates, entries and continue for a turn
+  -- boundary. neopi's bus had ONE shape ({allowed, reason, patched, payload})
+  -- for every event; these tests pin the per-event contract, and the four
+  -- hooks that already exist keep their shape unchanged.
+
+  it("before_agent_start returns a message and a system prompt", function()
+    neopi.on("audit-before-agent", function(_payload)
+      return {message = {content = "extra context"}, systemPrompt = "rewritten"}
+    end)
+    local out = neopi.emit("audit-before-agent", {prompt = "hi"})
+    assert.is_true(out.allowed)
+    assert.is_not_nil(out.message)
+    assert.are.equal("extra context", out.message.content)
+    assert.are.equal("rewritten", out.systemPrompt)
+  end)
+
+  it("context returns the rewritten message list", function()
+    neopi.on("audit-context", function(payload)
+      return {messages = {payload.messages[1], {role = "user", content = "added"}}}
+    end)
+    local out = neopi.emit("audit-context", {messages = {{role = "user", content = "kept"}}})
+    assert.is_not_nil(out.messages)
+    assert.are.equal(2, #out.messages)
+    assert.are.equal("added", out.messages[2].content)
+  end)
+
+  it("a session gate cancels with a boolean", function()
+    neopi.on("audit-before-compact", function(_payload)
+      return {cancel = true}
+    end)
+    local out = neopi.emit("audit-before-compact", {reason = "manual"})
+    assert.is_true(out.cancel)
+  end)
+
+  it("a turn boundary returns entries and continue", function()
+    neopi.on("audit-turn-end", function(_payload)
+      return {entries = {{type = "custom_message"}}, continueRun = true}
+    end)
+    local out = neopi.emit("audit-turn-end", {turnIndex = 1})
+    assert.is_true(out.continueRun)
+    assert.is_not_nil(out.entries)
+    assert.are.equal(1, #out.entries)
+  end)
+
+  it("the hooks that already existed keep their exact shape", function()
+    -- The regression the new fields must not cause: a tool_call handler that
+    -- returns false still blocks with a reason, and a table still patches the
+    -- payload, and neither grows unexpected fields.
+    neopi.on("audit-old-block", function(_payload) return false, "nope" end)
+    local blocked = neopi.emit("audit-old-block", {})
+    assert.is_false(blocked.allowed)
+    assert.are.equal("nope", blocked.reason)
+    assert.is_nil(blocked.message)
+    assert.is_nil(blocked.messages)
+
+    neopi.on("audit-old-patch", function(_payload) return {value = "new"} end)
+    local patched = neopi.emit("audit-old-patch", {value = "old"})
+    assert.is_true(patched.patched)
+    assert.are.equal("new", patched.payload.value)
+    assert.is_nil(patched.systemPrompt)
+  end)
+end)

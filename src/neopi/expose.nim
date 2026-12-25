@@ -573,7 +573,7 @@ proc luaEmit(L: LuaState): cint {.cdecl.} =
     raiseLuaError(L, "neopi.emit expects (event: string, payload: table)")
   let event = $lua_tolstring(L, 1, nil)
   let outcome = bus.emit(event, jsonOfStack(L, 2))
-  lua_createtable(L, 0, 4)
+  lua_createtable(L, 0, 10)
   lua_pushboolean(L, cint(outcome.allowed))
   lua_setfield(L, -2, "allowed")
   pushString(L, outcome.reason)
@@ -583,6 +583,26 @@ proc luaEmit(L: LuaState): cint {.cdecl.} =
   if outcome.patched and not outcome.payload.isNil:
     pushJson(L, outcome.payload)
     lua_setfield(L, -2, "payload")
+  # The per-event shape (ROADMAP #39): only the fields the event's handler set
+  # cross the boundary, so the four original hooks keep the same table.
+  if not outcome.message.isNil:
+    pushJson(L, outcome.message)
+    lua_setfield(L, -2, "message")
+  if outcome.systemPrompt.len > 0:
+    pushString(L, outcome.systemPrompt)
+    lua_setfield(L, -2, "systemPrompt")
+  if not outcome.messages.isNil:
+    pushJson(L, outcome.messages)
+    lua_setfield(L, -2, "messages")
+  if outcome.cancel:
+    lua_pushboolean(L, 1)
+    lua_setfield(L, -2, "cancel")
+  if not outcome.entries.isNil:
+    pushJson(L, outcome.entries)
+    lua_setfield(L, -2, "entries")
+  if outcome.continueRun:
+    lua_pushboolean(L, 1)
+    lua_setfield(L, -2, "continueRun")
   result = 1
 
 proc exposeEmit*(L: LuaState) =
