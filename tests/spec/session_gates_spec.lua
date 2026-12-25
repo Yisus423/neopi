@@ -59,4 +59,38 @@ describe("ROADMAP #39 E3: the session gates", function()
     assert.is_not_nil(seen)
     assert.are.equal("quit", seen.reason)
   end)
+
+  it("tool_execution_start and end are notification-only around the call", function()
+    -- E4: the lifecycle events pi fires around a tool call. They observe;
+    -- the gates are still tool_call/tool_result. A handler here cannot block.
+    local session = neopi.session
+    local agent = require("agent")
+    neopi.provider.setScripted({
+      {toolCalls = {{id = "call-x", name = "write",
+        args = {path = "notes/e4.txt", content = "x"}}}},
+      {text = "done"},
+    })
+    local started, ended = 0, 0
+    neopi.on("tool_execution_start", function(_p) started = started + 1 end)
+    neopi.on("tool_execution_end", function(_p) ended = ended + 1 end)
+    session:append("user", {text = "go"})
+    agent.runTurn(session, {model = "scripted"})
+    assert.are.equal(1, started)
+    assert.are.equal(1, ended)
+    assert.are.equal("x", neopi.fs.read("notes/e4.txt"))
+  end)
+
+  it("message_end fires after the assistant message is persisted", function()
+    local session = neopi.session
+    local agent = require("agent")
+    neopi.provider.setScripted({{text = "the answer"}})
+    local got = nil
+    neopi.on("message_end", function(p)
+      if p.role == "assistant" then got = p end
+    end)
+    session:append("user", {text = "hi"})
+    agent.runTurn(session, {model = "scripted"})
+    assert.is_not_nil(got)
+    assert.are.equal("the answer", got.text)
+  end)
 end)

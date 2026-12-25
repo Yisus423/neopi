@@ -272,7 +272,18 @@ local function executeCall(name, args)
       verdict.payload.args ~= nil then
     effective = verdict.payload.args
   end
+  -- pi's tool_execution_* lifecycle (ROADMAP #39 E4): notification-only
+  -- events around the call. A handler cannot block or rewrite here; the
+  -- gates are tool_call/tool_result, which surround this window.
+  if type(neopi.emit) == "function" then
+    pcall(neopi.emit, "tool_execution_start",
+      {toolCallId = name, toolName = name, args = effective})
+  end
   local ran, result, details = pcall(tool.execute, effective)
+  if type(neopi.emit) == "function" then
+    pcall(neopi.emit, "tool_execution_end",
+      {toolCallId = name, toolName = name, isError = not ran})
+  end
   if not ran then
     return tostring(result), true
   end
@@ -403,6 +414,13 @@ function agent.runTurn(session, config)
     usageOutput = (response.usage and response.usage.output) or 0,
     stopReason = response.stopReason or "unknown",
   })
+  -- pi's message lifecycle (ROADMAP #39 E4): notification-only, after the
+  -- message is persisted. message_update is the streaming delta event and is
+  -- emitted by the stream sink; message_end closes every message.
+  if type(neopi.emit) == "function" then
+    pcall(neopi.emit, "message_end",
+      {role = "assistant", text = response.text or ""})
+  end
   -- The steering queue (pi's model): the messages typed during the run
   -- enter after the current assistant turn; they ask for another turn.
   local hadQueued = drainSteering(session)
