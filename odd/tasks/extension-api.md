@@ -66,7 +66,24 @@ return shape per event.
 - **E5** `cb2eec9` + `5f437ae`: `neopi.exec` (argv, no shell, `{stdout,
   stderr, code}`, and the Nim `startProcess` cwd leak fixed with a `defer`);
   then `appendEntry`, `getCommands` (with `source`) and `sendMessage`.
-- Gate: 314 Nim + 58 busted (38 at the start of #39).
+- Gate: 314 Nim + 60 busted (38 at the start of #39).
+- **Correction** `b192b0d`: native review (lineage `review-6df5f747a995d9da`,
+tier medium, lenses risk/resilience/reliability) raised three CRITICAL
+findings on E5 and required one bounded correction (200 diff lines, 190
+used). (a) `neopi.exec` drained stdout to EOF before stderr, so a child that
+filled the stderr pipe while stdout stayed open wedged the host forever: it
+now drains both pipes in one poll loop, honours the process pump (abort
+kills the child group) and caps each stream at 1 MiB. (b) `appendEntry`
+stored its payload under `data` and the custom-entry projection read a
+`data.content` key as an injected message, so an extension payload reached
+the LLM: the entry now carries its own top-level `content` field (optional
+in the file) and `data` stays inert. The targeted validator approved the
+correction; the review authority is burned. Non-blocking advisory findings
+(recorded, not fixed): `neopi.exec` skips the `process_run` gate,
+`session_start`/`session_shutdown` fire only for `startup`/`quit` (not
+`/new` or resume), per-event verdict fields are unvalidated at the Lua
+boundary, `appendEntry` silently drops a non-table payload, and
+`entryFromJson` would reject custom entries if the binary were rolled back.
 - Not covered by #39: `registerShortcut`, `registerFlag`, `setFooter`,
   `setHeader`, `setWorkingIndicator`, `setHiddenThinkingLabel`,
   `getActiveTools`/`setActiveTools`/`getAllTools`, `setSessionName`/`setLabel`
