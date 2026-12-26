@@ -323,6 +323,13 @@ proc luaExec(L: LuaState): cint {.cdecl.} =
   ## Returns `{stdout, stderr, code}`. A command that cannot start reports a
   ## non-zero code and the message on stderr instead of raising, which is what
   ## a caller checking `code` expects.
+  ##
+  ## It fires the SAME `process_run` gate as `neopi.process.run` (advisory
+  ## finding 1 of the #39 review): a permission hook that blocks a command must
+  ## see every runner, or `exec` becomes the way around it. The gate sees the
+  ## displayed command (command plus args); a block raises, a `{cmd}` rewrite
+  ## replaces the whole argv-shaped command (the rewrite is a SHELL command, as
+  ## in `run`).
   let context = cast[ptr ProcessContext](lua_touserdata(L, luaUpvalueIndex(1)))
   if context.isNil or lua_gettop(L) < 1 or lua_gettop(L) > 2 or
       lua_type(L, 1) != luaTString:
@@ -340,6 +347,19 @@ proc luaExec(L: LuaState): cint {.cdecl.} =
         raiseLuaError(L, "neopi.exec expects args to be a table of strings")
       args.add $lua_tolstring(L, -1, nil)
       lua_pop(L, 1)
+  var effectiveCommand = command
+  var rewrite: string
+  if not context.emit.isNil:
+    var shown = command
+    for a in args:
+      shown.add " " & a
+    let verdict = context.emit("process_run", %*{"cmd": shown})
+    if not verdict.allowed:
+      raiseLuaError(L, verdict.reason)
+    if verdict.patched and not verdict.payload.isNil and
+        verdict.payload.hasKey("cmd") and
+        verdict.payload["cmd"].kind == JString:
+      rewrite = verdict.payload["cmd"].getStr
   var stdout, stderr = ""
   var code = -1
   # Nim's `startProcess` with a `workingDir` calls setCurrentDir BEFORE the
@@ -350,13 +370,23 @@ proc luaExec(L: LuaState): cint {.cdecl.} =
   defer: setCurrentDir(savedCwd)
   try:
     when defined(posix):
-      let outcome = execArgv(command, args, context.workspaceRoot,
-        context.pump)
-      (stdout, stderr, code) = (outcome.stdout, outcome.stderr, outcome.code)
-      if outcome.aborted:
-        stderr.add (if stderr.len > 0: "\n" else: "") & "neopi.exec aborted"
+      if rewrite.len > 0:
+        # The gate rewrote the whole command: it runs through the shell, as the
+        # same rewrite does in `neopi.process.run`.
+        let outcome = execArgv("sh", @["-c", rewrite], context.workspaceRoot,
+          context.pump)
+        (stdout, stderr, code) = (outcome.stdout, outcome.stderr, outcome.code)
+        if outcome.aborted:
+          stderr.add (if stderr.len > 0: "\n" else: "") & "neopi.exec aborted"
+      else:
+        let outcome = execArgv(effectiveCommand, args, context.workspaceRoot,
+          context.pump)
+        (stdout, stderr, code) = (outcome.stdout, outcome.stderr, outcome.code)
+        if outcome.aborted:
+          stderr.add (if stderr.len > 0: "\n" else: "") & "neopi.exec aborted"
     else:
-      let p = startProcess(command, args = args,
+      let p = startProcess(if rewrite.len > 0: rewrite else: effectiveCommand,
+        args = if rewrite.len > 0: @[] else: args,
         workingDir = context.workspaceRoot, options = {poUsePath})
       try:
         stdout = p.outputStream.readAll()

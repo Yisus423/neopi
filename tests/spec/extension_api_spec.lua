@@ -70,4 +70,15 @@ describe("ROADMAP #39 E5: la superficie de registro y estado", function()
       assert.is_true(text ~= "secret payload")
     end
   end)
+
+  it("appendEntry rejects a non-table data instead of dropping it silently", function()
+    -- Advisory finding 4: the payload used to be replaced by {} without a
+    -- word. A caller that passed a string meant to store it.
+    local ok, err = pcall(neopi.appendEntry, "audit-bad-data", "a string")
+    assert.is_false(ok)
+    assert.is_true(string.find(tostring(err), "data", 1, true) ~= nil)
+    -- nil (no payload) is still allowed, and a table still stores.
+    local okNil = pcall(neopi.appendEntry, "audit-nil-data")
+    assert.is_true(okNil)
+  end)
 end)

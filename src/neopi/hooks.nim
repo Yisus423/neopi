@@ -130,21 +130,60 @@ proc emit*(bus: HookBus, event: string, payload: JsonNode): HookOutcome =
           lua_pop(L, 2)
           return
         if kind == luaTTable:
-          result.patched = true
-          result.payload = jsonOfStack(L, -2)
+          let payload = jsonOfStack(L, -2)
           # The per-event fields ride the same return table (ROADMAP #39); a
-          # handler that only patches leaves them unset.
-          let tbl = result.payload
-          if tbl.kind == JObject:
-            if tbl.hasKey("message"): result.message = tbl["message"]
-            if tbl.hasKey("systemPrompt") and tbl["systemPrompt"].kind == JString:
-              result.systemPrompt = tbl["systemPrompt"].getStr()
-            if tbl.hasKey("messages"): result.messages = tbl["messages"]
-            if tbl.hasKey("cancel") and tbl["cancel"].kind == JBool:
-              result.cancel = tbl["cancel"].getBool()
-            if tbl.hasKey("entries"): result.entries = tbl["entries"]
-            if tbl.hasKey("continueRun") and tbl["continueRun"].kind == JBool:
-              result.continueRun = tbl["continueRun"].getBool()
+          # handler that only patches leaves them unset. Each field is TYPE
+          # CHECKED here (advisory finding 3 of the #39 review): a `messages`
+          # that is a string, a `cancel` that is not a boolean, or an
+          # `entries` that is not an array used to cross the boundary silently
+          # and be mis-projected later. A malformed field drops the WHOLE
+          # contribution (the same containment as a handler that raised) and
+          # records the error so the caller sees it.
+          var problem = ""
+          var message: JsonNode
+          var systemPrompt = ""
+          var messages: JsonNode
+          var cancel = false
+          var entries: JsonNode
+          var continueRun = false
+          if payload.kind != JObject:
+            problem = "the verdict must be an object"
+          else:
+            if payload.hasKey("message"):
+              if payload["message"].kind != JObject:
+                problem = "the message field must be an object"
+              else: message = payload["message"]
+            if problem.len == 0 and payload.hasKey("systemPrompt"):
+              if payload["systemPrompt"].kind != JString:
+                problem = "the systemPrompt field must be a string"
+              else: systemPrompt = payload["systemPrompt"].getStr()
+            if problem.len == 0 and payload.hasKey("messages"):
+              if payload["messages"].kind != JArray:
+                problem = "the messages field must be an array"
+              else: messages = payload["messages"]
+            if problem.len == 0 and payload.hasKey("cancel"):
+              if payload["cancel"].kind != JBool:
+                problem = "the cancel field must be a boolean"
+              else: cancel = payload["cancel"].getBool()
+            if problem.len == 0 and payload.hasKey("entries"):
+              if payload["entries"].kind != JArray:
+                problem = "the entries field must be an array"
+              else: entries = payload["entries"]
+            if problem.len == 0 and payload.hasKey("continueRun"):
+              if payload["continueRun"].kind != JBool:
+                problem = "the continueRun field must be a boolean"
+              else: continueRun = payload["continueRun"].getBool()
+          if problem.len > 0:
+            result.reason = problem
+          else:
+            result.patched = true
+            result.payload = payload
+            result.message = message
+            result.systemPrompt = systemPrompt
+            result.messages = messages
+            result.cancel = cancel
+            result.entries = entries
+            result.continueRun = continueRun
         lua_pop(L, 2)
       elif lua_gettop(L) > 0:
         # Defensive: stray results allow the event unchanged.

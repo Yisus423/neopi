@@ -149,4 +149,33 @@ describe("ROADMAP #39: the verdict has a per-event shape", function()
     assert.are.equal("new", patched.payload.value)
     assert.is_nil(patched.systemPrompt)
   end)
+
+  it("a malformed per-event field drops that contribution and says why", function()
+    -- Advisory finding 3: a `messages` that is a string, a `cancel` that is not
+    -- a boolean or an `entries` that is not an array used to cross the
+    -- boundary silently and be mis-projected later. The contribution is now
+    -- dropped whole and the reason names the field.
+    neopi.on("audit-bad-messages", function(_p)
+      return {messages = "not an array"}
+    end)
+    local bad = neopi.emit("audit-bad-messages", {})
+    assert.is_false(bad.patched)
+    assert.is_true(string.find(bad.reason, "messages", 1, true) ~= nil)
+
+    neopi.on("audit-bad-cancel", function(_p) return {cancel = "yes"} end)
+    local canc = neopi.emit("audit-bad-cancel", {})
+    assert.is_nil(canc.cancel)
+    assert.is_true(string.find(canc.reason, "cancel", 1, true) ~= nil)
+
+    neopi.on("audit-bad-entries", function(_p) return {entries = "nope"} end)
+    local ent = neopi.emit("audit-bad-entries", {})
+    assert.is_nil(ent.entries)
+    assert.is_true(string.find(ent.reason, "entries", 1, true) ~= nil)
+
+    -- A well-formed verdict still passes, unchanged.
+    neopi.on("audit-good", function(_p) return {cancel = true} end)
+    local good = neopi.emit("audit-good", {})
+    assert.is_true(good.cancel)
+    assert.are.equal("", good.reason)
+  end)
 end)

@@ -137,6 +137,12 @@ function neopi.appendEntry(customType, data)
   if type(customType) ~= "string" or customType == "" then
     error("neopi.appendEntry expects (customType: string, data: table?)", 0)
   end
+  -- Advisory finding 4 of the #39 review: a non-table payload used to be
+  -- silently replaced by {}. It is an error instead — the caller meant to
+  -- store something and the store would have dropped it.
+  if data ~= nil and type(data) ~= "table" then
+    error("neopi.appendEntry expects data to be a table when given", 0)
+  end
   neopi.session:append("custom", {customType = customType, data = data or {}})
 end
 
