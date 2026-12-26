@@ -84,6 +84,18 @@ correction; the review authority is burned. Non-blocking advisory findings
 `/new` or resume), per-event verdict fields are unvalidated at the Lua
 boundary, `appendEntry` silently drops a non-table payload, and
 `entryFromJson` would reject custom entries if the binary were rolled back.
+- **Second review** `59ea15d` closed three of those five: `exec` now fires the
+`process_run` gate (block or shell-rewrite, as `run` does); a malformed
+per-event verdict field drops the whole contribution and reports it in
+`reason`; `appendEntry` errors on a non-table payload. Native review
+`review-9444fe3d34fab289` approved it (3 lenses, medium, 185 lines, 3
+reviewers on GLM-5.3-Flash) with 12 informational findings — the ones worth
+a later pass: a `process_run` rewrite on non-POSIX goes to `startProcess`
+without a shell (POSIX uses `sh -c`), the gate's `cmd` is a space-joined
+argv so substring hooks can false-block (no argv array exposed) and `cancel`
+is ignored there, there is no reentry guard if a hook calls `neopi.exec`,
+malformed-field containment is all-or-nothing (a valid `cancel` is lost with
+a bad `entries`), and a reasonless `false` block yields an empty message.
 - Not covered by #39: `registerShortcut`, `registerFlag`, `setFooter`,
   `setHeader`, `setWorkingIndicator`, `setHiddenThinkingLabel`,
   `getActiveTools`/`setActiveTools`/`getAllTools`, `setSessionName`/`setLabel`
