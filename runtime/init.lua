@@ -64,6 +64,13 @@ end
 --- the composer, and the TUI dispatches through neopi.runCommand.
 local commands = {}
 
+-- The active tool set (pi's getActiveTools/setActiveTools): nil means every
+-- tool the runtime knows about is active. Otherwise an ordered array of the
+-- names setActiveTools kept, and the merge points that hand tools to the
+-- model (agent.lua's request and the core's registeredToolsOf) drop the
+-- tools neopi.isToolActive says are off.
+local activeTools = nil
+
 --- Register a command the user can run with /name in the composer:
 --- validates the three arguments (name and description strings, an execute
 --- function) and appends {name, description, execute} to the runtime-owned
@@ -173,6 +180,88 @@ function neopi.sendMessage(message)
     customType = message.customType or "extension",
     content = message.content,
   })
+end
+
+--- Every tool the runtime knows about (pi's getAllTools): the four builtin
+--- tools plus the registered ones, each as {name, description, schema,
+--- source = "builtin"|"extension"}. The registry is read live, so a tool
+--- registered a moment ago shows up.
+--- @return table[] -- array of {name, description, schema, source}
+function neopi.getAllTools()
+  local out = {}
+  for _, t in ipairs(require("tools").agentTools()) do
+    out[#out + 1] = {
+      name = t.name,
+      description = t.description,
+      schema = t.schema,
+      source = "builtin",
+    }
+  end
+  for _, t in ipairs(registry) do
+    out[#out + 1] = {
+      name = t.name,
+      description = t.description,
+      schema = t.schema,
+      source = "extension",
+    }
+  end
+  return out
+end
+
+--- The active tool names (pi's getActiveTools): every known tool while
+--- setActiveTools has not narrowed the set, otherwise the narrowed names in
+--- the order they were set.
+--- @return string[] -- the active tool names
+function neopi.getActiveTools()
+  if activeTools == nil then
+    local names = {}
+    for _, t in ipairs(neopi.getAllTools()) do
+      names[#names + 1] = t.name
+    end
+    return names
+  end
+  return activeTools
+end
+
+--- Narrow what the model sees (pi's setActiveTools): an array of names, or
+--- nil to restore every tool. Unknown and repeated names are ignored and the
+--- argument shape is validated (a string or a non-string entry raises).
+--- @param names string[]? -- the tool names to keep active, or nil for all
+function neopi.setActiveTools(names)
+  if names == nil then
+    activeTools = nil
+    return
+  end
+  if type(names) ~= "table" then
+    error("neopi.setActiveTools expects an array of names or nil", 0)
+  end
+  local known = {}
+  for _, t in ipairs(neopi.getAllTools()) do
+    known[t.name] = true
+  end
+  local kept = {}
+  for _, n in ipairs(names) do
+    if type(n) ~= "string" then
+      error("neopi.setActiveTools expects an array of names", 0)
+    end
+    if known[n] then
+      kept[#kept + 1] = n
+    end
+  end
+  activeTools = kept
+end
+
+--- Whether a tool name is active (the filter the merge points consult).
+--- Exposed for the core and for agent.lua; nil (not this function) means no
+--- narrowing.
+--- @param name string -- the tool name
+--- @return boolean -- true when the tool may reach the model
+function neopi.isToolActive(name)
+  if activeTools == nil then return true end
+  for _, n in ipairs(activeTools) do
+    if n == name then return true end
+  end
+  return false
 end
 
 return agent

@@ -3,7 +3,7 @@
 ## tests use the scripted swap (the scripted provider). The
 ## runtime entry (init.lua) loads the registry onto the neopi table.
 import std/[json, options, os]
-import neopi/[extensibility, lua, provider, session]
+import neopi/[expose, extensibility, lua, openai_compat, provider, session]
 import unittest2
 
 # Same file-scope typedef as lua.nim: this module's generated C calls into
@@ -213,6 +213,84 @@ suite "registered tools":
       # unref'd after each response).
       check evalString(L, "return tostring(regRan)") == "2"
       check countRegistryFunctions(L) == baseline
+    finally:
+      removeDir(root)
+      removeFile(path)
+
+suite "active tools (ROADMAP #39 T1)":
+  test "the request carries only the active tools, on both merge points":
+    let root = freshWorkspace("neopi-tp-register-active")
+    let path = freshSessionPath("active")
+    try:
+      let ext = newExtensibility(root, none(Provider), newSession(path))
+      let L = ext.bus.state
+      loadRuntime(L)
+      runScript(L, """
+        neopi.registerTool("reg_on", "kept", {type = "object", properties = {}},
+          function(args) return "on" end)
+        neopi.registerTool("reg_off", "dropped", {type = "object", properties = {}},
+          function(args) return "off" end)
+      """)
+      # The scripted provider records the request bodies; the active set
+      # narrows what the model sees, while registeredTools keeps both.
+      let transport = newScriptedTransport(@[
+        ScriptStep(text: "one"), ScriptStep(text: "two")])
+      setProvider(L, some(openAI("dummy-key",
+        baseUrl = "https://example.test/v1", transport = transport)))
+      # First request: only the registered tools the active set keeps, plus
+      # the runtime toolset the config lists (none here: the merge point).
+      runScript(L, """
+        neopi.setActiveTools({"reg_on"})
+        neopi.provider.generate({model = "m",
+          messages = {{role = "user", text = "go"}}})
+      """)
+      let body = parseJson(transport.requests[0].body)
+      let names = block:
+        var acc: seq[string]
+        if body.hasKey("tools"):
+          for t in body["tools"]:
+            acc.add t["function"]["name"].getStr
+        acc
+      check "reg_on" in names
+      check not ("reg_off" in names)
+      # Second request: restoring the set brings the dropped tool back.
+      runScript(L, """
+        neopi.setActiveTools(nil)
+        neopi.provider.generate({model = "m",
+          messages = {{role = "user", text = "go"}}})
+      """)
+      let body2 = parseJson(transport.requests[1].body)
+      var names2: seq[string]
+      if body2.hasKey("tools"):
+        for t in body2["tools"]:
+          names2.add t["function"]["name"].getStr
+      check "reg_on" in names2
+      check "reg_off" in names2
+    finally:
+      removeDir(root)
+      removeFile(path)
+
+  test "the agent loop's request drops the inactive runtime tools too":
+    let root = freshWorkspace("neopi-tp-register-active-loop")
+    let path = freshSessionPath("active-loop")
+    try:
+      let ext = newExtensibility(root, none(Provider), newSession(path))
+      let L = ext.bus.state
+      loadRuntime(L)
+      let transport = newScriptedTransport(@[ScriptStep(text: "hi")])
+      setProvider(L, some(openAI("dummy-key",
+        baseUrl = "https://example.test/v1", transport = transport)))
+      runScript(L, """
+        neopi.setActiveTools({"read"})
+        neopi.session:append("user", {text = "go"})
+        agent.runTurn(neopi.session, {model = "m"})
+      """)
+      let body = parseJson(transport.requests[0].body)
+      var names: seq[string]
+      if body.hasKey("tools"):
+        for t in body["tools"]:
+          names.add t["function"]["name"].getStr
+      check names == @["read"]
     finally:
       removeDir(root)
       removeFile(path)

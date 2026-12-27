@@ -139,6 +139,27 @@ proc makeLuaToolExecute(L: LuaState,
     result = $lua_tolstring(L, -1, nil)
     lua_pop(L, 1)
 
+proc toolIsActive(L: LuaState, name: string): bool =
+  ## Whether the runtime's active tool set lets `name` reach the model
+  ## (ROADMAP #39 T1): consult `neopi.isToolActive`, the runtime entry's own
+  ## filter. A state without the runtime entry or without that function (a
+  ## bare extensibility in a test) keeps every tool.
+  lua_getfield(L, luaGlobalsIndex, "neopi")
+  if lua_type(L, -1) != luaTTable:
+    lua_pop(L, 1)
+    return true
+  lua_getfield(L, -1, "isToolActive")
+  if lua_type(L, -1) != luaTFunction:
+    lua_pop(L, 2)
+    return true
+  pushString(L, name)
+  if lua_pcall(L, 1, 1, 0) != 0:
+    lua_pop(L, 1)
+    lua_pop(L, 1)
+    return true
+  result = lua_type(L, -1) == luaTBoolean and lua_toboolean(L, -1) != 0
+  lua_pop(L, 2)
+
 proc registeredToolsOf(L: LuaState, fnRefs: var seq[cint]): seq[Tool] =
   ## The runtime registry's registered tools: call `neopi.registeredTools()`
   ## (the runtime entry registers it on the neopi table) and map each
@@ -200,8 +221,11 @@ proc registeredToolsOf(L: LuaState, fnRefs: var seq[cint]): seq[Tool] =
     # the generate call; the unref below releases it after the response.
     let fnRef = luaL_ref(L, luaRegistryIndex)
     fnRefs.add fnRef
-    result.add Tool(name: name, description: description,
-      inputSchema: schema, execute: makeLuaToolExecute(L, fnRef))
+    # ROADMAP #39 T1: the active tool set narrows the registry too — a tool
+    # the extension switched OFF stays registered but never reaches the model.
+    if toolIsActive(L, name):
+      result.add Tool(name: name, description: description,
+        inputSchema: schema, execute: makeLuaToolExecute(L, fnRef))
     lua_pop(L, 4)
   lua_pop(L, 2)
 
