@@ -15,6 +15,13 @@ plus the free-named bus; pi exposes ~30 events, and the gap is the real
   pi-like... solo que antes de docs deberíamos completar los examples...
   Aunque eso resuelve cosas del lado del usuario aun no tenemos una api de
   extensiones que haga a neopi tan modificable como pi".
+- **S5** (the user's scope decision for the closing pass, verbatim):
+  "Todo lo que tenga sustrato real" — close #39 with every item that has a
+  real place to wire into, and record with its reason what has none.
+- **S6** (the user's finding, verbatim): "que raro que en la sesion anterior
+  por ningún lado me hayas dicho lo de los componentes lua" — the record must
+  NAME the items that cannot port and why, never list them as ordinary
+  pending work.
 - **S4** (the two blockers #39 names, from the design read):
   1. **the hook verdict has ONE shape** (`{allowed, reason, patched,
      payload}`) while pi's events return per-event values (`{block}`,
@@ -33,6 +40,12 @@ plus the free-named bus; pi exposes ~30 events, and the gap is the real
 | E4 | The tool lifecycle events (`tool_execution_start`/`update`/`end`) and the message ones (`message_start`/`message_update`/`message_end`), notification-only. | S4.1 | worker | | `ca0344c` |
 | E5 | The UI and registration surface: `setFooter`, `setHeader`, `setWorkingIndicator`, `setHiddenThinkingLabel`, `registerShortcut`, `registerFlag`, `getActiveTools`/`setActiveTools`/`getAllTools`, `pi.exec`, `appendEntry`, `sendMessage`, `setSessionName`/`setLabel`, `getCommands`. | S4.1 | worker | | `cb2eec9` (exec) + `5f437ae` (appendEntry/getCommands/sendMessage) |
 | E6 | The async API (#29), which the gate and the `await`-shaped examples need before E2/E5 can carry their full shape. | S4.2 | — | (deferred; #29 owns it) |
+| T1 | The active tool set: `getAllTools` (builtin + registered metadata), `getActiveTools` (names), `setActiveTools(names)` filtering what the next request sees, consulted at the two merge points (`runtime/agent.lua` `toolset.agentTools()` and `provider.nim`'s `registeredToolsOf`); a registered tool is active by default. | S4.1, S5 | inline | |
+| T2 | Session metadata: `setSessionName`/`getSessionName` (the picker's label) and `setLabel(entryId, label)` persisted in the session JSONL, cleared by `nil`. | S4.1, S5 | inline | |
+| T3 | The UI text setters that have a state field: `setHiddenThinkingLabel` (the thinking block's label) and the text-only `setHeader`/`setFooter` overrides on the existing header/status plumbing. No component factories. | S4.1, S5, S6 | inline | |
+| T4 | `registerShortcut(key, spec)` dispatched from the TUI's key chain, and `registerFlag(name, spec)` / `getFlag(name)` consumed after the CLI parse (extensions load after `parseArgs`). | S4.1, S5 | inline | |
+| T5 | `registerProvider(name, config)` over an existing spec: `baseUrl`, `apiKey` and the model list, installed through the existing `setProvider` path. A native `stream` fn stays out: the transport is private to `wire.nim`. | S4.1, S5, S6 | inline | |
+| T6 | The record: the items that CANNOT port with the reason (`setFooter`/`setHeader`/`setEditorComponent` factories returning nimterm components, `registerMessageRenderer`/`registerEntryRenderer`, `session_before_fork`/`session_before_tree` needing a `/fork` and `/tree` that do not exist), plus the ROADMAP row and the closed state. | S6 | inline | |
 
 Each slice is one reviewable commit; the suite (`314 Nim + 38 busted` at
 the time of writing) is the gate for every one, and a new spec asserts the
@@ -96,8 +109,21 @@ argv so substring hooks can false-block (no argv array exposed) and `cancel`
 is ignored there, there is no reentry guard if a hook calls `neopi.exec`,
 malformed-field containment is all-or-nothing (a valid `cancel` is lost with
 a bad `entries`), and a reasonless `false` block yields an empty message.
-- Not covered by #39: `registerShortcut`, `registerFlag`, `setFooter`,
-  `setHeader`, `setWorkingIndicator`, `setHiddenThinkingLabel`,
-  `getActiveTools`/`setActiveTools`/`getAllTools`, `setSessionName`/`setLabel`
-  — the rest of E5's UI/registry list, left for a later pass; and E6 (the
-  async API, #29), which the `await`-shaped examples need.
+- **Closing pass (S5)**: the remaining E5 items with a real substrate went
+  in as T1-T5, and T6 records the ones that cannot port (`setFooter`/`setHeader`/
+  `setEditorComponent` are component factories; renderers and the
+  `session_before_fork`/`session_before_tree` gates need a `/fork` and `/tree`
+  that do not exist). E6 (the async API) stays with #29.
+
+- **L3** (the scope decision, verbatim): "Todo lo que tenga sustrato real" —
+  the closing pass of #39 covers every remaining item that has a place to wire
+  into; the rest is recorded with its reason.
+- **L4** (the user's correction, verbatim): "que raro que en la sesion anterior
+  por ningún lado me hayas dicho lo de los componentes lua" — the record now
+  names the items that cannot port instead of listing them as pending work.
+
+- **Delivery (closing pass)**: branch `feat/39-extension-api-closing`, one
+  work-unit commit per task. The first slice (T1+T2) is 586 authored lines
+  across two commits, past the ~400-line reference: T1 (`1340236`, 308
+  lines) is the active tool set and T2 (`d847bb1`, 278 lines) is the session
+  name/labels, so the native review can take each commit alone.
