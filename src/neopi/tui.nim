@@ -981,6 +981,32 @@ proc answerLogin(state: ptr TuiState, answer: string, cancelled: bool) =
     appendStatusLine(state, "logged in to " & rebuilt.name &
       " for this session only: " & e.msg)
 
+proc dispatchShortcut*(L: LuaState, key: string): bool =
+  ## Ask the runtime whether a shortcut owns `key` and run its handler if it
+  ## does (ROADMAP #39 T4, the core's side of registerShortcut — the same
+  ## consult-the-runtime pattern as registeredToolsOf's neopi.isToolActive).
+  ## True when a handler ran. A state without the runtime entry or without the
+  ## function stays contained (false, the key is the editor's); a handler that
+  ## RAISES still reports true — the key was the shortcut's to swallow, and the
+  ## error is the extension's business (the hook bus's containment, so the TUI
+  ## does not die of an extension's error).
+  lua_getfield(L, luaGlobalsIndex, "neopi")
+  if lua_type(L, -1) != luaTTable:
+    lua_pop(L, 1)
+    return false
+  lua_getfield(L, -1, "dispatchShortcut")
+  if lua_type(L, -1) != luaTFunction:
+    lua_pop(L, 2)
+    return false
+  pushString(L, key)
+  if lua_pcall(L, 1, 1, 0) != 0:
+    # Containment: the handler's error is the extension's business.
+    lua_pop(L, 1)
+    lua_pop(L, 1)
+    return true
+  result = lua_type(L, -1) == luaTBoolean and lua_toboolean(L, -1) != 0
+  lua_pop(L, 2)
+
 proc queueSteering(L: LuaState, text: string) =
   ## Append the draft text to neopi.steeringQueue (the Lua array table the
   ## loop drains between turns — pi's model).
@@ -2588,6 +2614,60 @@ proc wireApp*(state: ptr TuiState, L: LuaState, app: var App) =
       app.running = false
       state[].quit = true
       return eventHandled
+    # The extension shortcuts (ROADMAP #39 T4): consulted AFTER the dialog and
+    # the abort keys — a registered shortcut cannot steal Ctrl+C, Esc while a
+    # turn runs, or the dialog's keys — and BEFORE the completion menu and
+    # the editor, so a registered key wins over the composer's editing. The
+    # registry is the runtime's; the core only asks neopi.dispatchShortcut,
+    # which contains a raising handler (the hook bus's rule). The key event's
+    # name is the registry's form: "ctrl+x" for the control keys, the
+    # character itself for keyChar.
+    if not L.isNil:
+      var name = ""
+      case event.key
+      of keyChar:
+        name = event.text
+      of keyEscape: name = "escape"
+      of keyEnter: name = "enter"
+      of keyBackspace: name = "backspace"
+      of keyInsert: name = "insert"
+      of keyDelete: name = "delete"
+      of keyLeft: name = "left"
+      of keyRight: name = "right"
+      of keyUp: name = "up"
+      of keyDown: name = "down"
+      of keyHome: name = "home"
+      of keyEnd: name = "end"
+      of keyPageUp: name = "pageup"
+      of keyPageDown: name = "pagedown"
+      of keyF1: name = "f1"
+      of keyF2: name = "f2"
+      of keyF3: name = "f3"
+      of keyF4: name = "f4"
+      of keyF5: name = "f5"
+      of keyF6: name = "f6"
+      of keyF7: name = "f7"
+      of keyF8: name = "f8"
+      of keyF9: name = "f9"
+      of keyF10: name = "f10"
+      of keyF11: name = "f11"
+      of keyF12: name = "f12"
+      of keyTab: name = "tab"
+      of keyShiftTab: name = "shift+tab"
+      of keyShiftEnter: name = "shift+enter"
+      else:
+        # The control keys: the enum's name without its "key" prefix,
+        # lowercased and with the modifier split off — keyCtrlY becomes
+        # "ctrl+y" (the registry's pi-style name; the shift composition is a
+        # later slice, pi's names are the single-modifier ones).
+        let raw = ($event.key).substr(3).toLowerAscii
+        if raw.startsWith("ctrl") and raw.len > 4:
+          name = "ctrl+" & raw.substr(4)
+        else:
+          name = raw
+      if name.len > 0 and dispatchShortcut(L, name):
+        app.invalidate()
+        return eventHandled
     if event.key == keyCtrlT:
       # The same path whether the turn runs or not: the app owns the key, and
       # the state carries the preference the transcript and the global file

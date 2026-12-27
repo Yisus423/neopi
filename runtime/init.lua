@@ -64,6 +64,20 @@ end
 --- the composer, and the TUI dispatches through neopi.runCommand.
 local commands = {}
 
+-- The registered shortcuts (ROADMAP #39 T4, pi's registerShortcut): the
+-- runtime owns this registry like the tools' and the commands'. The key is
+-- the NORMALIZED "ctrl+x" form, so "Ctrl+X", "CTRL+x" and "ctrl+x" are one
+-- entry; the core's key chain consults neopi.dispatchShortcut after the
+-- dialog and the abort keys, before the editor.
+local shortcuts = {}
+
+-- The registered CLI flags (ROADMAP #39 T4, pi's registerFlag/getFlag): the
+-- runtime owns the declarations, and neopi.getFlag resolves the value — the
+-- declared default overridden by the process argv, which the core exposes as
+-- neopi.argv. The runtime loads after parseArgs, so the flags are consumed
+-- post-parse: they can only read the argv, never influence it.
+local flags = {}
+
 -- The active tool set (pi's getActiveTools/setActiveTools): nil means every
 -- tool the runtime knows about is active. Otherwise an ordered array of the
 -- names setActiveTools kept, and the merge points that hand tools to the
@@ -180,6 +194,165 @@ function neopi.sendMessage(message)
     customType = message.customType or "extension",
     content = message.content,
   })
+end
+
+--- Normalize a shortcut key to the registry's form: trimmed, lowercased, and
+--- with the modifier whitespace collapsed, so "Ctrl+X" and " ctrl+x " land
+--- on the same entry. A plain character is its lowercase self.
+local function normalizeKey(key)
+  return (key:gsub("%s+", "")):lower()
+end
+
+--- Register a shortcut (pi's registerShortcut): a key like "ctrl+x",
+--- "ctrl+shift+p" or a plain character, and a spec of
+--- {description = string?, handler = function}. The key is normalized, so
+--- case and surrounding whitespace do not split registrations; re-registering
+--- the same key REPLACES the entry (the tools' and commands' rule: the
+--- project's registration wins over the global one). A clear Lua error
+--- otherwise. Returns nothing.
+--- @param key string -- the key the shortcut answers to
+--- @param spec table -- {description = string?, handler = function}
+function neopi.registerShortcut(key, spec)
+  if type(key) ~= "string" or key:gsub("%s", "") == "" then
+    error("neopi.registerShortcut expects (key: string, " ..
+      "spec: {description = string?, handler: function})", 0)
+  end
+  if type(spec) ~= "table" or type(spec.handler) ~= "function" or
+      (spec.description ~= nil and type(spec.description) ~= "string") then
+    error("neopi.registerShortcut expects spec to be " ..
+      "{description = string?, handler = function}", 0)
+  end
+  local normalized = normalizeKey(key)
+  -- Replace by KEY, same rule as registerTool/registerCommand: a duplicate
+  -- registration is an override, never a second entry that dispatch would
+  -- race over.
+  for i, existing in ipairs(shortcuts) do
+    if existing.key == normalized then
+      shortcuts[i] = {key = normalized, description = spec.description,
+        handler = spec.handler}
+      return
+    end
+  end
+  shortcuts[#shortcuts + 1] = {key = normalized, description = spec.description,
+    handler = spec.handler}
+end
+
+--- Whether a shortcut answers to `key` and run its handler if it does (the
+--- question the core's key chain consults, mirroring neopi.isToolActive):
+--- true and the handler ran; false when no shortcut owns the key. A handler
+--- that raises stays contained (the hook bus's rule) — its error is the
+--- extension's business, never the TUI's.
+--- @param key string -- the key event's name
+--- @return boolean -- true when a handler ran
+function neopi.dispatchShortcut(key)
+  if type(key) ~= "string" then
+    return false
+  end
+  local normalized = normalizeKey(key)
+  for _, entry in ipairs(shortcuts) do
+    if entry.key == normalized then
+      -- pcall containment, the hook bus's: a raising handler must not take
+      -- the key chain with it.
+      pcall(entry.handler)
+      return true
+    end
+  end
+  return false
+end
+
+local function validateFlag(spec)
+  -- The shape registration validates: a spec of
+  -- {description = string?, type = "boolean"|"string",
+  --  default = boolean|string} with the default matching the type.
+  if type(spec) ~= "table" then
+    error("neopi.registerFlag expects spec to be a table", 0)
+  end
+  if spec.description ~= nil and type(spec.description) ~= "string" then
+    error("neopi.registerFlag expects description to be a string", 0)
+  end
+  if spec.type ~= "boolean" and spec.type ~= "string" then
+    error("neopi.registerFlag expects type to be \"boolean\" or \"string\"", 0)
+  end
+  if spec.default ~= nil and type(spec.default) ~= spec.type then
+    error("neopi.registerFlag expects default to match the flag's type", 0)
+  end
+end
+
+--- Register a CLI flag (pi's registerFlag): `--<name>` for a boolean and
+--- `--<name>=value` / `--<name> value` for a string, read from the process
+--- argv the core exposes as neopi.argv. The default is the type's own (false,
+--- "") unless the spec declares one. A clear Lua error otherwise. Flags are
+--- consumed AFTER the CLI parse (the runtime loads after parseArgs), so they
+--- only read the argv — the core's own options keep their names.
+--- @param name string -- the flag's name after --
+--- @param spec table -- {description = string?, type = "boolean"|"string",
+---   default = boolean|string?}
+function neopi.registerFlag(name, spec)
+  if type(name) ~= "string" or name == "" then
+    error("neopi.registerFlag expects (name: string, spec: " ..
+      "{description = string?, type = 'boolean'|'string', " ..
+      "default = boolean|string?})", 0)
+  end
+  validateFlag(spec)
+  -- Replace by NAME, same rule as the other registries: the project's
+  -- declaration wins over the global one.
+  for i, existing in ipairs(flags) do
+    if existing.name == name then
+      flags[i] = {name = name, description = spec.description,
+        kind = spec.type, default = spec.default}
+      return
+    end
+  end
+  flags[#flags + 1] = {name = name, description = spec.description,
+    kind = spec.type, default = spec.default}
+end
+
+--- The value of a registered flag (pi's getFlag): the declared default,
+--- overridden when the process argv carries `--<name>` (a boolean) or
+--- `--<name>=value` / `--<name> value` (a string). An unknown or malformed
+--- name raises a clear Lua error.
+--- @param name string -- the flag's name after --
+--- @return boolean|string -- the flag's value
+function neopi.getFlag(name)
+  if type(name) ~= "string" or name == "" then
+    error("neopi.getFlag expects (name: string)", 0)
+  end
+  local entry
+  for _, existing in ipairs(flags) do
+    if existing.name == name then
+      entry = existing
+      break
+    end
+  end
+  if not entry then
+    error("unknown flag \"" .. name .. "\" (register it with " ..
+      "neopi.registerFlag first)", 0)
+  end
+  local result = entry.default
+  -- An if per branch, not `x == nil and false or x`: in Lua `and` returns
+  -- the falsy operand, so the idiom collapses both a nil default and the
+  -- false literal into the else branch's value.
+  if result == nil then
+    if entry.kind == "boolean" then
+      result = false
+    else
+      result = ""
+    end
+  end
+  local argv = neopi.argv or {}
+  for i, arg in ipairs(argv) do
+    if type(arg) == "string" and arg == "--" .. name then
+      if entry.kind == "boolean" then
+        return true
+      elseif i < #argv then
+        return argv[i + 1]
+      end
+    elseif type(arg) == "string" and
+        arg:sub(1, #name + 3) == "--" .. name .. "=" then
+      return arg:sub(#name + 4)
+    end
+  end
+  return result
 end
 
 --- Every tool the runtime knows about (pi's getAllTools): the four builtin

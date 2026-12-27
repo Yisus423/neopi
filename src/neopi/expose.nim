@@ -37,7 +37,7 @@
 ## the outcome as a table; the agent loop fires the tool_call/tool_result
 ## hooks through it for every tool execution.
 
-import std/[json, options]
+import std/[json, options, os]
 import neopi/lua
 import neopi/hooks
 import neopi/provider
@@ -628,6 +628,26 @@ proc luaEmit(L: LuaState): cint {.cdecl.} =
     lua_pushboolean(L, 1)
     lua_setfield(L, -2, "continueRun")
   result = 1
+
+proc exposeArgv*(L: LuaState) =
+  ## Expose the process argv as `neopi.argv`, a read-only array of the raw
+  ## argument strings (ROADMAP #39 T4): the registered flags are consumed
+  ## post-parse, so the argv is the only channel they read through, and it
+  ## is raw — parseArgs' semantics stay untouched. The assignment happens in
+  ## Lua (`neopi.argv = ...`), so "read-only" is the contract, not a
+  ## mechanism — the same posture as the registries, which the core reads
+  ## and the runtime owns. Requires `neopi` to exist (newHookBus creates it).
+  lua_getfield(L, luaGlobalsIndex, "neopi")
+  if lua_type(L, -1) != luaTTable:
+    lua_pop(L, 1)
+    raise LuaError.newException(
+      "exposeArgv requires the neopi table (call newHookBus first)")
+  lua_createtable(L, cint(commandLineParams().len), 0)
+  for i, arg in commandLineParams():
+    pushString(L, arg)
+    lua_rawseti(L, -2, cint(i + 1))
+  lua_setfield(L, -2, "argv")
+  lua_pop(L, 1)
 
 proc exposeEmit*(L: LuaState) =
   ## Expose `neopi.emit(event, payload)` on the existing `neopi` table: fire

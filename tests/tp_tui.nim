@@ -3799,3 +3799,63 @@ suite "footer text override (ROADMAP #39 T3)":
     finally:
       removeDir(root)
       removeFile(path)
+
+suite "extension shortcuts (ROADMAP #39 T4)":
+  test "a registered shortcut wins over the editor and swallows the key":
+    let root = freshWorkspace("neopi-tp-tui-shortcut")
+    let path = freshSessionPath("shortcut")
+    try:
+      let sess = newSession(path)
+      let ext = newExtensibility(root, none(Provider), sess)
+      let L = ext.bus.state
+      var st = initTuiState("p", "m", sess, root)
+      exposeUi(L)
+      loadRuntimeEntry(L)
+      let backend = wireCompletionApp(addr st, L)
+      # The handler marks its run in a global the test reads back; the draft
+      # has text so the key had an editor to win over.
+      typeText(backend, addr st, "draft")
+      runScript(L, """
+        ran = 0
+        neopi.registerShortcut('ctrl+y', {description = 'count a run',
+          handler = function() ran = ran + 1 end})
+      """)
+      pressKey(backend, addr st, keyCtrlY)
+      # the handler ran...
+      check evalJson(L, "return ran").getInt == 1
+      # ...and the app swallowed the key: the composer kept its draft, the
+      # focus never left it, and nothing entered the session.
+      check st.inputW.text == "draft"
+      check st.app.focus == Widget(st.inputW)
+      check sess.history().len == 0
+    finally:
+      removeDir(root)
+      removeFile(path)
+
+  test "a raising shortcut handler does not take the TUI with it":
+    let root = freshWorkspace("neopi-tp-tui-shortcut-raise")
+    let path = freshSessionPath("shortcut-raise")
+    try:
+      let sess = newSession(path)
+      let ext = newExtensibility(root, none(Provider), sess)
+      let L = ext.bus.state
+      var st = initTuiState("p", "m", sess, root)
+      exposeUi(L)
+      loadRuntimeEntry(L)
+      let backend = wireCompletionApp(addr st, L)
+      runScript(L, """
+        ran = 0
+        neopi.registerShortcut('ctrl+y', {handler = function()
+          ran = ran + 1
+          error('the handler\'s business')
+        end})
+      """)
+      pressKey(backend, addr st, keyCtrlY)
+      # the handler ran and its error stayed contained; the composer still
+      # types after it, which is what "the TUI survived" means here.
+      check evalJson(L, "return ran").getInt == 1
+      typeText(backend, addr st, "a")
+      check st.inputW.text == "a"
+    finally:
+      removeDir(root)
+      removeFile(path)
