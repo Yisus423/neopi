@@ -3773,3 +3773,29 @@ suite "session name (ROADMAP #39 T2)":
       check sessionLabel(path) == "run-2 — first prompt"
     finally:
       removeDir(root)
+
+suite "footer text override (ROADMAP #39 T3)":
+  test "neopi.ui.setFooter replaces the footer and nil restores it":
+    let root = freshWorkspace("neopi-tp-tui-footer")
+    let path = freshSessionPath("footer")
+    try:
+      let sess = newSession(path)
+      sess.append SessionEntry(kind: ekUser, text: "hello")
+      let ext = newExtensibility(root, none(Provider), sess)
+      let L = ext.bus.state
+      var st = initTuiState("p", "m", sess, root)
+      exposeUi(L)
+      loadRuntimeEntry(L)
+      let backend = wireCompletionApp(addr st, L)
+      seedTranscript(addr st)
+      refreshFooter(addr st)
+      check st.footerW.text.contains("in 0 | out 0")
+      # the override reaches the real footer widget
+      discard evalJson(L, "return neopi.ui.setFooter('ext-footer')")
+      check st.footerW.text == "ext-footer"
+      # nil restores the built-in line
+      discard evalJson(L, "return neopi.ui.setFooter(nil)")
+      check st.footerW.text.contains("in 0 | out 0")
+    finally:
+      removeDir(root)
+      removeFile(path)

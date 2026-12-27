@@ -565,6 +565,12 @@ type
     hideThinking*: bool
       ## Whether the model's reasoning is hidden. The default is false: the
       ## reasoning is expanded and visible until Ctrl+T folds it.
+    hiddenThinkingLabel*: string
+      ## The label a folded thinking block shows (ROADMAP #39 T3, pi's
+      ## setHiddenThinkingLabel); empty keeps the widget's own default.
+    footerOverride*: seq[string]
+      ## The footer text an extension set (ROADMAP #39 T3, the text form of
+      ## pi's setFooter); an empty seq restores the built-in footer.
     syncedId*: int
       ## How far the transcript has been brought up to the session: the highest
       ## entry id it already shows. It tracks what is *displayed*, whoever put
@@ -816,8 +822,13 @@ proc footerText*(state: TuiState, working: bool): string =
 
 proc refreshFooter*(state: ptr TuiState) =
   ## Redraw the footer line (the nimlet pattern: the footer refreshes on the
-  ## state changes, not on a timer), through the memoized totals.
+  ## state changes, not on a timer), through the memoized totals. An
+  ## extension's footer override (ROADMAP #39 T3, the text form of pi's
+  ## setFooter) replaces the line while it is set.
   let working = state[].working
+  if state[].footerOverride.len > 0:
+    state[].footerW.text = state[].footerOverride[0]
+    return
   state[].footerW.text = footerLine(state[].provider, state[].model,
     footerTokens(state), working, state[].workingText)
 
@@ -2381,6 +2392,25 @@ proc luaUiHeader(L: LuaState): cint {.cdecl.} =
   lua_pushnil(L)
   result = 1
 
+proc luaUiSetFooter(L: LuaState): cint {.cdecl.} =
+  ## Lua-side `neopi.ui.setFooter(line|lines|nil)`: the TEXT form of pi's
+  ## setFooter (ROADMAP #39 T3). pi takes a component factory, which Lua
+  ## cannot build (nimterm components are Nim), so the port overrides the
+  ## computed footer's text instead: one line or several, and nil clears the
+  ## override back to the built-in footer. A no-op without the TUI.
+  let state = cast[ptr TuiState](getRegistryPointer(L, tuiStateRegistryKey))
+  if lua_gettop(L) > 1:
+    raiseLuaError(L, "neopi.ui.setFooter expects (lines: string|array|nil)")
+  var lines: seq[string]
+  if lua_gettop(L) == 1 and lua_type(L, 1) != luaTNil:
+    lines = readLineList(L, 1,
+      "neopi.ui.setFooter expects (lines: string|array|nil)")
+  if not state.isNil:
+    state[].footerOverride = lines
+    refreshFooter(state)
+  lua_pushnil(L)
+  result = 1
+
 proc luaUiStatus(L: LuaState): cint {.cdecl.} =
   ## Lua-side `neopi.ui.status(key, text)`: set one status row; a nil or empty
   ## text clears that key. The key is required — the unkeyed form this replaces
@@ -2446,9 +2476,11 @@ proc exposeUi*(L: LuaState) =
     lua_pop(L, 1)
     raise newException(LuaError,
       "the ui primitives require the neopi table (call newHookBus first)")
-  lua_createtable(L, 0, 10)
+  lua_createtable(L, 0, 11)
   lua_pushcfunction(L, luaUiHeader)
   lua_setfield(L, -2, "header")
+  lua_pushcfunction(L, luaUiSetFooter)
+  lua_setfield(L, -2, "setFooter")
   lua_pushcfunction(L, luaUiStatus)
   lua_setfield(L, -2, "status")
   lua_pushcfunction(L, luaUiWidget)
