@@ -40,12 +40,12 @@ plus the free-named bus; pi exposes ~30 events, and the gap is the real
 | E4 | The tool lifecycle events (`tool_execution_start`/`update`/`end`) and the message ones (`message_start`/`message_update`/`message_end`), notification-only. | S4.1 | worker | | `ca0344c` |
 | E5 | The UI and registration surface: `setFooter`, `setHeader`, `setWorkingIndicator`, `setHiddenThinkingLabel`, `registerShortcut`, `registerFlag`, `getActiveTools`/`setActiveTools`/`getAllTools`, `pi.exec`, `appendEntry`, `sendMessage`, `setSessionName`/`setLabel`, `getCommands`. | S4.1 | worker | | `cb2eec9` (exec) + `5f437ae` (appendEntry/getCommands/sendMessage) |
 | E6 | The async API (#29), which the gate and the `await`-shaped examples need before E2/E5 can carry their full shape. | S4.2 | — | (deferred; #29 owns it) |
-| T1 | The active tool set: `getAllTools` (builtin + registered metadata), `getActiveTools` (names), `setActiveTools(names)` filtering what the next request sees, consulted at the two merge points (`runtime/agent.lua` `toolset.agentTools()` and `provider.nim`'s `registeredToolsOf`); a registered tool is active by default. | S4.1, S5 | inline | |
-| T2 | Session metadata: `setSessionName`/`getSessionName` (the picker's label) and `setLabel(entryId, label)` persisted in the session JSONL, cleared by `nil`. | S4.1, S5 | inline | |
-| T3 | The UI text setters that have a state field: `setHiddenThinkingLabel` (the thinking block's label) and the text-only `setHeader`/`setFooter` overrides on the existing header/status plumbing. No component factories. | S4.1, S5, S6 | inline | |
-| T4 | `registerShortcut(key, spec)` dispatched from the TUI's key chain, and `registerFlag(name, spec)` / `getFlag(name)` consumed after the CLI parse (extensions load after `parseArgs`). | S4.1, S5 | inline | |
-| T5 | `registerProvider(name, config)` over an existing spec: `baseUrl`, `apiKey` and the model list, installed through the existing `setProvider` path. A native `stream` fn stays out: the transport is private to `wire.nim`. | S4.1, S5, S6 | inline | |
-| T6 | The record: the items that CANNOT port with the reason (`setFooter`/`setHeader`/`setEditorComponent` factories returning nimterm components, `registerMessageRenderer`/`registerEntryRenderer`, `session_before_fork`/`session_before_tree` needing a `/fork` and `/tree` that do not exist), plus the ROADMAP row and the closed state. | S6 | inline | |
+| T1 | The active tool set: `getAllTools` (builtin + registered metadata), `getActiveTools` (names), `setActiveTools(names)` filtering what the next request sees, consulted at the two merge points (`runtime/agent.lua`'s `activeTools()` and `expose.nim`'s `registeredToolsOf` via `neopi.isToolActive`); a registered tool is active by default. | S4.1, S5 | inline | `1340236` |
+| T2 | Session metadata: `setSessionName`/`getSessionName` (the picker's label) and `setLabel(entryId, label)` persisted in the session JSONL (`session_info`/`label` entries), cleared by `nil`. | S4.1, S5 | inline | `d847bb1` |
+| T3 | The UI text override that has a state field: `neopi.ui.setFooter(line|lines|nil)` replacing the computed footer text. `setHiddenThinkingLabel` turned out NOT to have a slot (the nimterm widget hardcodes the label) and `setHeader`/`setEditorComponent` are component factories. | S4.1, S5, S6 | inline | `c23c398` |
+| T4 | `registerShortcut(key, spec)` dispatched from the TUI's key chain, and `registerFlag(name, spec)` / `getFlag(name)` consumed after the CLI parse against a new read-only `neopi.argv` (extensions load after `parseArgs`). | S4.1, S5 | inline | `271fc45` |
+| T5 | `neopi.provider.register(name, {baseUrl, apiKey?, requiresKey?})` / `registered()`, installed in the same `ProviderContext` holder `setProvider`/`setScripted` write. No model list (the catalog stays the endpoint's) and no native `stream` fn (the transport is private to `wire.nim`). | S4.1, S5, S6 | inline | `07d944e` |
+| T6 | The record: the items that CANNOT port with the reason (`setFooter`/`setHeader`/`setEditorComponent` factories returning nimterm components, `setHiddenThinkingLabel` hardcoded in the nimterm widget, `registerMessageRenderer`/`registerEntryRenderer` needing a component contract, `session_before_fork`/`session_before_tree` needing a `/fork` and `/tree` that do not exist), the README/ARCHITECTURE surface rows, the ROADMAP row and the closed state. | S6 | inline | this commit |
 
 Each slice is one reviewable commit; the suite (`314 Nim + 38 busted` at
 the time of writing) is the gate for every one, and a new spec asserts the
@@ -127,3 +127,58 @@ a bad `entries`), and a reasonless `false` block yields an empty message.
   across two commits, past the ~400-line reference: T1 (`1340236`, 308
   lines) is the active tool set and T2 (`d847bb1`, 278 lines) is the session
   name/labels, so the native review can take each commit alone.
+
+- **T1** `1340236`: the active tool set — `neopi.getAllTools()` (the four
+  builtins plus the registered ones, with `source = "builtin"|"extension"`),
+  `getActiveTools()` (every tool until narrowed), `setActiveTools(names|nil)`
+  (unknown names ignored, shape validated, nil restores all), and
+  `neopi.isToolActive(name)` which BOTH merge points consult: `agent.lua`'s
+  `activeTools()` for the request and `registeredToolsOf` in `expose.nim`
+  for the core merge. A dropped tool stays registered, it just stops reaching
+  the model. Gate: 316 Nim + 70 busted (`tools_active_spec` new).
+- **T2** `d847bb1`: session metadata on pi's own persistence model — the name
+  is a `session_info` entry (latest wins, empty clears) and a label is a
+  `label` entry naming its `targetId` (empty clears). Two new `EntryKind`s
+  in `session.nim` (`ekSessionInfo`, `ekLabel`) with their JSON round-trip,
+  `sessionName`/`setSessionName`/`labels`/`setLabel` (unknown id raises),
+  the bridges `neopi.session:setName/getName/setLabel`, and the top-level
+  `neopi.setSessionName/getSessionName/setLabel`. `sessionLabel` prefers the
+  session's own name over the first user text (the picker's label). Neither
+  kind projects into the model messages. Gate: 317 Nim + 76 busted
+  (`session_meta_spec` new; the `hook_bus` WALL that recorded the gap closed).
+- **T3** `c23c398`: the footer's TEXT override —
+  `neopi.ui.setFooter(line|lines|nil)` replaces the computed footer line and
+  nil restores it. It is the text form because pi's `setFooter`/`setHeader`/
+  `setEditorComponent` are component FACTORIES and `setHiddenThinkingLabel`
+  names a string the nimterm transcript widget hardcodes — Lua cannot build
+  nimterm components. Gate: 318 Nim + 77 busted (`ui_text_spec` new).
+- **T4** `271fc45`: `neopi.registerShortcut(key, {description?, handler})`
+  (key normalized to the pi form, replace-by-key, dispatched from
+  `wireApp`'s key chain AFTER the dialog and the abort keys and BEFORE the
+  completion menu and the editor, a raising handler contained) and
+  `neopi.registerFlag(name, {description?, type, default})` /
+  `neopi.getFlag(name)` resolved post-parse against a new read-only
+  `neopi.argv` (`exposeArgv`), `parseArgs` untouched and pinned by new
+  `tp_cli` tests. Gate: 322 Nim + 87 busted (`shortcuts_spec` new).
+- **Cannot port (the S6 classification)**: `setFooter`/`setHeader`/
+  `setEditorComponent` are component factories returning nimterm components;
+  `setHiddenThinkingLabel` needs a string slot the nimterm widget does not
+  expose; `registerMessageRenderer`/`registerEntryRenderer` need a component
+  contract; `session_before_fork`/`session_before_tree` (E3's leftovers) hang
+  off `/fork` and `/tree`, which do not exist in neopi; a native provider
+  `stream` fn cannot be injected (the transport is private to `wire.nim`), so
+  `registerProvider` covers endpoints only.
+
+- **T5** `07d944e`: `neopi.provider.register(name, {baseUrl, apiKey?,
+  requiresKey?})` validates the shape, builds the provider through
+  `newProvider` and installs it in the same `ProviderContext` holder
+  `setScripted`/`setProvider` write; `neopi.provider.registered()` lists the
+  specs in registration order (replace by name). The registry lives in the
+  Nim context (not a Lua table), so it survives the load order and the
+  `apiKey` never crosses back into Lua. A native `stream` fn stays
+  impossible: the transport is private to `wire.nim`. `setScripted` keeps
+  winning the holder, both writing the same field. Gate: 326 Nim + 90 busted
+  (`provider_register_spec` new).
+- **T6**: the record, the README/ARCHITECTURE surface rows and the ROADMAP
+  row — #39 is CLOSED, with the non-portable items named (S6) and E6 left
+  with #29. Final gate: 326 Nim + 90 busted.
