@@ -79,9 +79,11 @@ describe("pi's hook-shaped examples, ported", function()
     -- pi: setSessionName and setLabel (session-name.ts, bookmark.ts), so the
     -- session picker and /tree can name what they show. neopi's surface has
     -- neither, and `/resume` lists a session by its file and its first text.
-    assert.is_nil(neopi.setSessionName)
-    assert.is_nil(neopi.session.setName)
-    assert.is_nil(neopi.session.setLabel)
+    -- CLOSED by ROADMAP #39 T2: both exist now (session_meta_spec pins them);
+    -- the WALL marker stays as the historical record of what the audit found.
+    assert.is_not_nil(neopi.setSessionName)
+    assert.is_not_nil(neopi.session.setName)
+    assert.is_not_nil(neopi.session.setLabel)
   end)
 end)
 

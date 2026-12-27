@@ -779,6 +779,54 @@ proc luaSessionNavigate(L: LuaState): cint {.cdecl.} =
   lua_pushnil(L)
   result = 1
 
+proc luaSessionSetName(L: LuaState): cint {.cdecl.} =
+  ## Lua-side `neopi.session:setName(name)`: the session title (pi's
+  ## setSessionName, ROADMAP #39 T2). The empty string clears it.
+  let s = cast[Session](getRegistryPointer(L, sessionRegistryKey))
+  if s.isNil or lua_gettop(L) != 2 or lua_type(L, 1) != luaTTable or
+      lua_type(L, 2) != luaTString:
+    raiseLuaError(L, "neopi.session.setName expects (name: string)")
+  let name = $lua_tolstring(L, 2, nil)
+  try:
+    s.setSessionName(name)
+  except CatchableError as e:
+    raiseLuaError(L, "neopi.session.setName failed: " & e.msg)
+  lua_pushnil(L)
+  result = 1
+
+proc luaSessionGetName(L: LuaState): cint {.cdecl.} =
+  ## Lua-side `neopi.session:getName()`: the session title, or nil when the
+  ## session has none (pi's getSessionName, ROADMAP #39 T2).
+  let s = cast[Session](getRegistryPointer(L, sessionRegistryKey))
+  if s.isNil or lua_gettop(L) != 1 or lua_type(L, 1) != luaTTable:
+    raiseLuaError(L, "neopi.session.getName takes no arguments")
+  let name = s.sessionName()
+  if name.len == 0:
+    lua_pushnil(L)
+  else:
+    pushString(L, name)
+  result = 1
+
+proc luaSessionSetLabel(L: LuaState): cint {.cdecl.} =
+  ## Lua-side `neopi.session:setLabel(targetId, label)`: set or clear an
+  ## entry's label (pi's setLabel, ROADMAP #39 T2). A nil label clears it.
+  let s = cast[Session](getRegistryPointer(L, sessionRegistryKey))
+  if s.isNil or lua_gettop(L) != 3 or lua_type(L, 1) != luaTTable or
+      lua_type(L, 2) != luaTNumber or
+      lua_type(L, 3) notin {luaTString, luaTNil}:
+    raiseLuaError(L,
+      "neopi.session.setLabel expects (targetId: number, label: string?)")
+  let targetId = int(lua_tointeger(L, 2))
+  let label =
+    if lua_type(L, 3) == luaTString: $lua_tolstring(L, 3, nil)
+    else: ""
+  try:
+    s.setLabel(targetId, label)
+  except CatchableError as e:
+    raiseLuaError(L, "neopi.session.setLabel failed: " & e.msg)
+  lua_pushnil(L)
+  result = 1
+
 proc exposeSession*(L: LuaState, session: Session) =
   ## Expose the `neopi.session` table inside the existing `neopi` table:
   ## append, history, and navigate, all bound to the Nim `session` through
@@ -789,13 +837,19 @@ proc exposeSession*(L: LuaState, session: Session) =
     lua_pop(L, 1)
     raise LuaError.newException(
       "exposeSession requires the neopi table (call newHookBus first)")
-  lua_createtable(L, 0, 3)
+  lua_createtable(L, 0, 7)
   lua_pushcfunction(L, luaSessionAppend)
   lua_setfield(L, -2, "append")
   lua_pushcfunction(L, luaSessionHistory)
   lua_setfield(L, -2, "history")
   lua_pushcfunction(L, luaSessionNavigate)
   lua_setfield(L, -2, "navigate")
+  lua_pushcfunction(L, luaSessionSetName)
+  lua_setfield(L, -2, "setName")
+  lua_pushcfunction(L, luaSessionGetName)
+  lua_setfield(L, -2, "getName")
+  lua_pushcfunction(L, luaSessionSetLabel)
+  lua_setfield(L, -2, "setLabel")
   lua_setfield(L, -2, "session")
   lua_pop(L, 1)
 {.pop.}

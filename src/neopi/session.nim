@@ -46,6 +46,14 @@ type
       ## An extension-authored entry (pi's `appendEntry` / a custom message):
       ## it rides the branch, does not change the projection, and carries its
       ## own `customType` plus a free-form JSON payload.
+    ekSessionInfo = "session_info"
+      ## pi's session title entry (ROADMAP #39 T2): the latest one on the
+      ## branch names the session, an empty name clears it. Rides the branch
+      ## and never projects into the model messages.
+    ekLabel = "label"
+      ## pi's entry label (ROADMAP #39 T2): a bookmark naming another entry
+      ## by `targetId`. Clearing a label appends one with an empty label, so
+      ## the latest label for a target wins.
 
   SessionEntry* = object
     ## One entry in the session tree. Base fields: `id` (1-based, increasing
@@ -98,6 +106,14 @@ type
         ## model).
       data*: JsonNode
         ## The extension's payload, verbatim. Never projected.
+    of ekSessionInfo:
+      sessionName*: string
+        ## The session title (`session_info`): empty clears it.
+    of ekLabel:
+      targetId*: int
+        ## The entry this label bookmarks.
+      label*: string
+        ## The label's text; empty clears the label for that target.
 
   Session* = ref object
     ## A session tree: the loaded entries in file order, the JSONL file they
@@ -195,6 +211,11 @@ proc entryToJson*(entry: SessionEntry): JsonNode =
     result["customType"] = newJString(entry.customType)
     result["content"] = newJString(entry.content)
     result["data"] = if entry.data.isNil: newJObject() else: entry.data
+  of ekSessionInfo:
+    result["name"] = newJString(entry.sessionName)
+  of ekLabel:
+    result["targetId"] = newJInt(entry.targetId)
+    result["label"] = newJString(entry.label)
 
 proc entryFromJson(node: JsonNode, line: int): SessionEntry =
   ## Rebuild one entry from a parsed JSONL line. The `"type"` discriminator
@@ -235,6 +256,14 @@ proc entryFromJson(node: JsonNode, line: int): SessionEntry =
       timestamp: timestamp, customType: reqString(node, "customType", line),
       content: optString(node, "content"),
       data: optObject(node, "data"))
+  of "session_info":
+    result = SessionEntry(kind: ekSessionInfo, id: id, parentId: parentId,
+      timestamp: timestamp,
+      sessionName: optString(node, "name"))
+  of "label":
+    result = SessionEntry(kind: ekLabel, id: id, parentId: parentId,
+      timestamp: timestamp, targetId: reqInt(node, "targetId", line),
+      label: optString(node, "label"))
   else:
     raise newException(SessionError,
       "line " & $line & ": unknown entry type \"" & typeStr & "\"")
@@ -369,3 +398,42 @@ proc history*(s: Session): seq[SessionEntry] =
     branch.add entry
     current = entry.parentId.get(0)
   result = reversed(branch)
+
+proc sessionName*(s: Session): string =
+  ## The session's title (ROADMAP #39 T2, pi's getSessionName): the LATEST
+  ## `session_info` entry on the active branch, or "" when the session has
+  ## none or the latest one carries an empty name (which clears it).
+  let branch = s.history()
+  for i in countdown(branch.len - 1, 0):
+    if branch[i].kind == ekSessionInfo:
+      return branch[i].sessionName
+  ""
+
+proc setSessionName*(s: Session, name: string) =
+  ## Set the session's title: appends a `session_info` entry (pi's
+  ## setSessionName). An empty name clears the title.
+  s.append(SessionEntry(kind: ekSessionInfo, sessionName: name))
+
+proc labels*(s: Session): Table[int, string] =
+  ## The current labels by target id on the active branch (ROADMAP #39 T2):
+  ## the latest `label` entry for a target wins, and an empty label clears.
+  result = initTable[int, string]()
+  for entry in s.history():
+    if entry.kind == ekLabel:
+      if entry.label.len == 0:
+        result.del(entry.targetId)
+      else:
+        result[entry.targetId] = entry.label
+
+proc setLabel*(s: Session, targetId: int, label: string) =
+  ## Set or clear an entry's label (pi's setLabel): appends a `label` entry
+  ## pointing at `targetId`. An empty label clears it. Raises SessionError
+  ## when no entry has that id (pi's `Entry not found`).
+  var found = false
+  for entry in s.entries:
+    if entry.id == targetId:
+      found = true
+      break
+  if not found:
+    raise newException(SessionError, "no entry with id " & $targetId)
+  s.append(SessionEntry(kind: ekLabel, targetId: targetId, label: label))

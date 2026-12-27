@@ -3756,3 +3756,20 @@ suite "the UX regression gate":
       removeDir(configDir)
       removeDir(root)
       removeFile(path)
+
+suite "session name (ROADMAP #39 T2)":
+  test "sessionLabel prefers the session_info name over the first user text":
+    let root = freshWorkspace("neopi-tp-tui-sessionname")
+    try:
+      createDir(root / ".neopi" / "sessions")
+      let path = root / ".neopi" / "sessions" / "run-2.jsonl"
+      writeFile(path, "{\"type\":\"user\",\"id\":1,\"text\":\"first prompt\"}\n" &
+        "{\"type\":\"session_info\",\"id\":2,\"name\":\"named run\"}\n")
+      check sessionLabel(path) == "run-2 — named run"
+      # an empty name clears it, falling back to the first user text
+      writeFile(path, "{\"type\":\"user\",\"id\":1,\"text\":\"first prompt\"}\n" &
+        "{\"type\":\"session_info\",\"id\":2,\"name\":\"named run\"}\n" &
+        "{\"type\":\"session_info\",\"id\":3,\"name\":\"\"}\n")
+      check sessionLabel(path) == "run-2 — first prompt"
+    finally:
+      removeDir(root)

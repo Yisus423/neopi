@@ -264,4 +264,36 @@ function neopi.isToolActive(name)
   return false
 end
 
+--- Set the session's display name (pi's setSessionName): it becomes a
+--- `session_info` entry, so the picker shows it instead of the first user
+--- message. An empty string clears the name.
+--- @param name string -- the title to show, or "" to clear it
+function neopi.setSessionName(name)
+  if type(name) ~= "string" then
+    error("neopi.setSessionName expects (name: string)", 0)
+  end
+  neopi.session:setName(name)
+end
+
+--- The session's display name (pi's getSessionName), or nil when it has
+--- none.
+--- @return string? -- the title
+function neopi.getSessionName()
+  return neopi.session:getName()
+end
+
+--- Set or clear a label on a session entry (pi's setLabel): a bookmark for
+--- the entry with that id. A nil label clears it; an unknown id raises.
+--- @param entryId number -- the entry to label
+--- @param label string? -- the label, or nil to clear it
+function neopi.setLabel(entryId, label)
+  if type(entryId) ~= "number" then
+    error("neopi.setLabel expects (entryId: number, label: string?)", 0)
+  end
+  if label ~= nil and type(label) ~= "string" then
+    error("neopi.setLabel expects label to be a string when given", 0)
+  end
+  neopi.session:setLabel(entryId, label)
+end
+
 return agent

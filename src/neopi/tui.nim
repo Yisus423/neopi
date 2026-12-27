@@ -63,6 +63,8 @@ proc entryKindToItemKind(kind: EntryKind): nttranscript.TranscriptItemKind =
   of ekToolResult: nttranscript.tikTool
   of ekCompaction: nttranscript.tikStatus
   of ekCustom: nttranscript.tikStatus
+  of ekSessionInfo: nttranscript.tikStatus
+  of ekLabel: nttranscript.tikStatus
 
 proc toolRowTitle(entry: SessionEntry): string =
   ## How a tool call leads its row. pi's bash row begins with `$ <command>` — the
@@ -112,6 +114,14 @@ proc adapterItem*(entry: SessionEntry): nttranscript.TranscriptItem =
     # shows; `data` is the extension's payload and is never rendered here.
     result.title = entry.customType
     result.text = entry.content
+  of ekSessionInfo:
+    # The session title and the labels are metadata, not transcript rows: an
+    # empty text and the kind's own title keep them out of the conversation.
+    result.title = "session"
+    result.text = ""
+  of ekLabel:
+    result.title = "label"
+    result.text = ""
   else:
     discard
 
@@ -1081,21 +1091,29 @@ proc postRunFinished*(state: ptr TuiState) =
     state[].transcriptW.invalidateLines()
 
 proc sessionLabel*(path: string): string =
-  ## The label for one session file: the first user entry's text (truncated
-  ## to 40 chars), or the file name when the session has no user entry or
-  ## cannot be read.
+  ## The label for one session file: the session's own name (a `session_info`
+  ## entry, pi's setSessionName) when it has one, else the first user entry's
+  ## text (truncated to 40 chars), else the file name. The latest
+  ## `session_info` on the file wins, and an empty one clears the name.
   let name = path.splitFile.name
+  var sessionName = ""
   var firstText = ""
   try:
     let content = readFile(path)
     for line in content.splitLines():
       if line.len > 0:
         let parsed = parseJson(line)
-        if parsed{"type"}.getStr == "user":
+        if parsed{"type"}.getStr == "session_info":
+          sessionName = parsed{"name"}.getStr
+          continue
+        if firstText.len == 0 and parsed{"type"}.getStr == "user":
           firstText = parsed{"text"}.getStr
-          break
   except JsonParsingError, CatchableError:
     discard
+  if sessionName.len > 0:
+    if sessionName.len > 40:
+      return name & " — " & sessionName[0 ..< 40]
+    return name & " — " & sessionName
   if firstText.len > 40:
     firstText = firstText[0 ..< 40]
   if firstText.len == 0:
