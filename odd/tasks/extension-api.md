@@ -20,8 +20,9 @@ plus the free-named bus; pi exposes ~30 events, and the gap is the real
   real place to wire into, and record with its reason what has none.
 - **S6** (the user's finding, verbatim): "que raro que en la sesion anterior
   por ningún lado me hayas dicho lo de los componentes lua" — the record must
-  NAME the items that cannot port and why, never list them as ordinary
-  pending work.
+  NAME what is blocked and why, never list it as ordinary pending work — and
+  must not call deferred work (L2, with its trigger in `odd/tasks/tui-ux.md`)
+  a wall.
 - **S4** (the two blockers #39 names, from the design read):
   1. **the hook verdict has ONE shape** (`{allowed, reason, patched,
      payload}`) while pi's events return per-event values (`{block}`,
@@ -45,7 +46,7 @@ plus the free-named bus; pi exposes ~30 events, and the gap is the real
 | T3 | The UI text override that has a state field: `neopi.ui.setFooter(line|lines|nil)` replacing the computed footer text. `setHiddenThinkingLabel` turned out NOT to have a slot (the nimterm widget hardcodes the label) and `setHeader`/`setEditorComponent` are component factories. | S4.1, S5, S6 | inline | `c23c398` |
 | T4 | `registerShortcut(key, spec)` dispatched from the TUI's key chain, and `registerFlag(name, spec)` / `getFlag(name)` consumed after the CLI parse against a new read-only `neopi.argv` (extensions load after `parseArgs`). | S4.1, S5 | inline | `271fc45` |
 | T5 | `neopi.provider.register(name, {baseUrl, apiKey?, requiresKey?})` / `registered()`, installed in the same `ProviderContext` holder `setProvider`/`setScripted` write. No model list (the catalog stays the endpoint's) and no native `stream` fn (the transport is private to `wire.nim`). | S4.1, S5, S6 | inline | `07d944e` |
-| T6 | The record: the items that CANNOT port with the reason (`setFooter`/`setHeader`/`setEditorComponent` factories returning nimterm components, `setHiddenThinkingLabel` hardcoded in the nimterm widget, `registerMessageRenderer`/`registerEntryRenderer` needing a component contract, `session_before_fork`/`session_before_tree` needing a `/fork` and `/tree` that do not exist), the README/ARCHITECTURE surface rows, the ROADMAP row and the closed state. | S6 | inline | this commit |
+| T6 | The record: the items that are NOT walls — L2 deferred with its trigger (`odd/tasks/tui-ux.md`), the nimterm `thinkingLabel` wiring, `/tree` and `/fork` on `Session.navigateTo` — and the two that are (L3, a Nim-method provider stream), plus the README/ARCHITECTURE surface rows, the ROADMAP row and the closed state. | S6 | inline | this commit |
 
 Each slice is one reviewable commit; the suite (`314 Nim + 38 busted` at
 the time of writing) is the gate for every one, and a new spec asserts the
@@ -110,10 +111,9 @@ is ignored there, there is no reentry guard if a hook calls `neopi.exec`,
 malformed-field containment is all-or-nothing (a valid `cancel` is lost with
 a bad `entries`), and a reasonless `false` block yields an empty message.
 - **Closing pass (S5)**: the remaining E5 items with a real substrate went
-  in as T1-T5, and T6 records the ones that cannot port (`setFooter`/`setHeader`/
-  `setEditorComponent` are component factories; renderers and the
-  `session_before_fork`/`session_before_tree` gates need a `/fork` and `/tree`
-  that do not exist). E6 (the async API) stays with #29.
+  in as T1-T5, and T6 records the classification: L2 deferred with its
+  trigger (`odd/tasks/tui-ux.md`) rather than a wall, plus the two true walls
+  (L3 and a Nim-method provider stream). E6 (the async API) stays with #29.
 
 - **L3** (the scope decision, verbatim): "Todo lo que tenga sustrato real" —
   the closing pass of #39 covers every remaining item that has a place to wire
@@ -148,10 +148,12 @@ a bad `entries`), and a reasonless `false` block yields an empty message.
   (`session_meta_spec` new; the `hook_bus` WALL that recorded the gap closed).
 - **T3** `c23c398`: the footer's TEXT override —
   `neopi.ui.setFooter(line|lines|nil)` replaces the computed footer line and
-  nil restores it. It is the text form because pi's `setFooter`/`setHeader`/
-  `setEditorComponent` are component FACTORIES and `setHiddenThinkingLabel`
-  names a string the nimterm transcript widget hardcodes — Lua cannot build
-  nimterm components. Gate: 318 Nim + 77 busted (`ui_text_spec` new).
+  nil restores it. The text form is the L1 slot; pi's component-shaped
+  `setFooter`/`setHeader`/`setEditorComponent` wait on L2 (`render(width)`
+  returning lines), which `odd/tasks/tui-ux.md` defers WITH ITS TRIGGER.
+  `setHiddenThinkingLabel` is a `thinkingLabel*` field in the nimterm fork
+  beside the existing `thinkingHint`/`thinkingRailStyle` (`tui.nim:898`), not
+  a wall. Gate: 318 Nim + 77 busted (`ui_text_spec` new).
 - **T4** `271fc45`: `neopi.registerShortcut(key, {description?, handler})`
   (key normalized to the pi form, replace-by-key, dispatched from
   `wireApp`'s key chain AFTER the dialog and the abort keys and BEFORE the
@@ -160,14 +162,24 @@ a bad `entries`), and a reasonless `false` block yields an empty message.
   `neopi.getFlag(name)` resolved post-parse against a new read-only
   `neopi.argv` (`exposeArgv`), `parseArgs` untouched and pinned by new
   `tp_cli` tests. Gate: 322 Nim + 87 busted (`shortcuts_spec` new).
-- **Cannot port (the S6 classification)**: `setFooter`/`setHeader`/
-  `setEditorComponent` are component factories returning nimterm components;
-  `setHiddenThinkingLabel` needs a string slot the nimterm widget does not
-  expose; `registerMessageRenderer`/`registerEntryRenderer` need a component
-  contract; `session_before_fork`/`session_before_tree` (E3's leftovers) hang
-  off `/fork` and `/tree`, which do not exist in neopi; a native provider
-  `stream` fn cannot be injected (the transport is private to `wire.nim`), so
-  `registerProvider` covers endpoints only.
+- **The S6 classification, corrected** (a peer review caught the first
+  version calling deferred work a wall): **L2 is deferred with its trigger**,
+  not impossible — a Lua-rendered component is `render(width): string[]`, pi's
+  own `Component` contract, reachable because the core already calls Lua from
+  Nim (the stream sink, the hook bus); `odd/tasks/tui-ux.md:100-120` settles
+  it and names the trigger (the first consumer needing UI the slots cannot
+  express, canonical example pi's `custom-footer.ts`). It is what
+  `setFooter`/`setHeader`/`setEditorComponent` and
+  `registerMessageRenderer`/`registerEntryRenderer` wait on. Likewise
+  `setHiddenThinkingLabel` is a `thinkingLabel*` beside `thinkingHint` in the
+  nimterm fork (transcript.nim:132/135/143 hardcodes the word today);
+  `session_before_fork`/`session_before_tree` need `/fork` and `/tree` built
+  on `Session.navigateTo` (session.nim:375), which exists. **The two true
+  walls**: L3 (the host's object model as Lua objects — pi and Neovim agree
+  the component vocabulary belongs in a library) and a provider `stream`
+  implemented as a Nim method from Lua (`neopi.provider.stream` is already
+  the Lua primitive; `Transport`/`streamChatAsync` are exported and
+  `registerProvider` covers endpoints only).
 
 - **T5** `07d944e`: `neopi.provider.register(name, {baseUrl, apiKey?,
   requiresKey?})` validates the shape, builds the provider through
@@ -182,3 +194,8 @@ a bad `entries`), and a reasonless `false` block yields an empty message.
 - **T6**: the record, the README/ARCHITECTURE surface rows and the ROADMAP
   row — #39 is CLOSED, with the non-portable items named (S6) and E6 left
   with #29. Final gate: 326 Nim + 90 busted.
+
+- **L5** (the peer's correction, verbatim from `odd/tasks/tui-ux.md:102-118`):
+  "those component-shaped rows used to read OUT of the Lua surface. That was
+  wrong." — the S6 label now separates L2-deferred-with-trigger from the two
+  true walls (L3, a Nim-method provider stream).
