@@ -11,7 +11,7 @@
 ## is wired, the `process_run` hook can block a command (its reason becomes a
 ## Lua error) or rewrite it before execution.
 
-import std/[json, os, osproc, streams]
+import std/[json, os, osproc]
 import neopi/lua
 import neopi/pump
 from neopi/hooks import HookOutcome, lua_error

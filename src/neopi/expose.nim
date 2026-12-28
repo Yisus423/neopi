@@ -458,14 +458,14 @@ proc luaProviderRegister(L: LuaState): cint {.cdecl.} =
       "neopi.provider.register: config.baseUrl must be a non-empty string")
   let baseUrl = $lua_tolstring(L, -1, nil)
   lua_getfield(L, 2, "apiKey")
-  if lua_type(L, -1) notin {luaTString, luaTNil}:
+  if lua_type(L, -1) != luaTString and lua_type(L, -1) != luaTNil:
     raiseLuaError(L,
       "neopi.provider.register: config.apiKey must be a string")
   let apiKey =
     if lua_type(L, -1) == luaTString: $lua_tolstring(L, -1, nil)
     else: ""
   lua_getfield(L, 2, "requiresKey")
-  if lua_type(L, -1) notin {luaTBoolean, luaTNil}:
+  if lua_type(L, -1) != luaTBoolean and lua_type(L, -1) != luaTNil:
     raiseLuaError(L,
       "neopi.provider.register: config.requiresKey must be a boolean")
   let requiresKey = lua_type(L, -1) == luaTBoolean and
@@ -933,7 +933,7 @@ proc luaSessionSetLabel(L: LuaState): cint {.cdecl.} =
   let s = cast[Session](getRegistryPointer(L, sessionRegistryKey))
   if s.isNil or lua_gettop(L) != 3 or lua_type(L, 1) != luaTTable or
       lua_type(L, 2) != luaTNumber or
-      lua_type(L, 3) notin {luaTString, luaTNil}:
+      (lua_type(L, 3) != luaTString and lua_type(L, 3) != luaTNil):
     raiseLuaError(L,
       "neopi.session.setLabel expects (targetId: number, label: string?)")
   let targetId = int(lua_tointeger(L, 2))
