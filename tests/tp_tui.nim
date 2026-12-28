@@ -445,18 +445,20 @@ suite "the command completion":
       # the user can type, so the completion that lists what can be typed has to
       # carry them too (S4).
       let items = commandItems(L)
-      check items.len == 9
+      check items.len == 11
       check items[0].label == "resume"
       check items[0].description.len > 0
       check items[1].label == "new"
-      check items[2].label == "compact"
-      check items[3].label == "model"
-      check items[4].label == "login"
-      check items[5].label == "logout"
-      check items[6].label == "quit"
-      check items[7].label == "echo"
-      check items[7].description == "echo the args"
-      check items[8].label == "ping"
+      check items[2].label == "tree"
+      check items[3].label == "fork"
+      check items[4].label == "compact"
+      check items[5].label == "model"
+      check items[6].label == "login"
+      check items[7].label == "logout"
+      check items[8].label == "quit"
+      check items[9].label == "echo"
+      check items[9].description == "echo the args"
+      check items[10].label == "ping"
     finally:
       removeDir(root)
       removeFile(path)
@@ -470,14 +472,16 @@ suite "the command completion":
       none(Provider), sess)
     let L = ext.bus.state
     let items = commandItems(L)
-    check items.len == 7
+    check items.len == 9
     check items[0].label == "resume"
     check items[1].label == "new"
-    check items[2].label == "compact"
-    check items[3].label == "model"
-    check items[4].label == "login"
-    check items[5].label == "logout"
-    check items[6].label == "quit"
+    check items[2].label == "tree"
+    check items[3].label == "fork"
+    check items[4].label == "compact"
+    check items[5].label == "model"
+    check items[6].label == "login"
+    check items[7].label == "logout"
+    check items[8].label == "quit"
 
   test "the completion prefix is the /token, only at the end of one line":
     check completionPrefix("/", 1) == "/"
@@ -526,16 +530,18 @@ suite "the completion in the composer":
       typeText(backend, addr st, "/")
       check st.menuKind == mkCompletion
       check not st.screen.menu.isNil
-      check st.screen.menu.items.len == 8
+      check st.screen.menu.items.len == 10
       check st.screen.menu.items[0].label == "resume"
       check st.screen.menu.items[1].label == "new"
-      check st.screen.menu.items[2].label == "compact"
-      check st.screen.menu.items[3].label == "model"
-      check st.screen.menu.items[4].label == "login"
-      check st.screen.menu.items[5].label == "logout"
-      check st.screen.menu.items[6].label == "quit"
-      check st.screen.menu.items[7].label == "echo"
-      check st.screen.menu.items[7].description == "echo the args"
+      check st.screen.menu.items[2].label == "tree"
+      check st.screen.menu.items[3].label == "fork"
+      check st.screen.menu.items[4].label == "compact"
+      check st.screen.menu.items[5].label == "model"
+      check st.screen.menu.items[6].label == "login"
+      check st.screen.menu.items[7].label == "logout"
+      check st.screen.menu.items[8].label == "quit"
+      check st.screen.menu.items[9].label == "echo"
+      check st.screen.menu.items[9].description == "echo the args"
       typeText(backend, addr st, "ec")
       check st.screen.menu.items.len == 1
       check st.screen.menu.items[0].label == "echo"
@@ -716,15 +722,20 @@ suite "the completion in the composer":
       """)
       let backend = wireCompletionApp(addr st, L)
       typeText(backend, addr st, "/")
-      var canvas = newCanvas(size(60, 12))
-      st.screen.render(canvas, rect(0, 0, 60, 12))
-      # What the completion shows is the name and the description the
-      # extension wrote — the reason the registry is the source.
+      var canvas = newCanvas(size(60, 16))
+      st.screen.render(canvas, rect(0, 0, 60, 16))
+      # The menu floats 7 rows: the first rows are the builtins.
       check "resume" in canvas.plainText
+      # Narrow to the registered command: the row the extension wrote is
+      # what shows, with its description — the reason the registry is the
+      # source.
+      typeText(backend, addr st, "ec")
+      canvas = newCanvas(size(60, 16))
+      st.screen.render(canvas, rect(0, 0, 60, 16))
       check "echo" in canvas.plainText
       check "echo the args" in canvas.plainText
       # And it floats above the composer, so the draft stays visible.
-      check "/" in canvas.plainText
+      check "/ec" in canvas.plainText
     finally:
       removeDir(root)
       removeFile(path)
@@ -769,7 +780,7 @@ suite "the composer keeps its keys":
       check st.menuKind == mkCompletion
       check not st.screen.menu.isNil
       if not st.screen.menu.isNil:
-        check st.screen.menu.items.len == 8
+        check st.screen.menu.items.len == 10
       # And the composer is on screen, with the draft in it.
       var canvas = newCanvas(size(60, 12))
       st.screen.render(canvas, rect(0, 0, 60, 12))
@@ -3856,6 +3867,131 @@ suite "extension shortcuts (ROADMAP #39 T4)":
       check evalJson(L, "return ran").getInt == 1
       typeText(backend, addr st, "a")
       check st.inputW.text == "a"
+    finally:
+      removeDir(root)
+      removeFile(path)
+
+suite "the reasoning label (ROADMAP #40)":
+  test "setHiddenThinkingLabel renames the folded reasoning block":
+    let root = freshWorkspace("neopi-tp-tui-thinkinglabel")
+    let path = freshSessionPath("thinkinglabel")
+    try:
+      let sess = newSession(path)
+      let ext = newExtensibility(root, none(Provider), sess)
+      let L = ext.bus.state
+      var st = initTuiState("p", "m", sess, root)
+      exposeUi(L)
+      loadRuntimeEntry(L)
+      let backend = wireCompletionApp(addr st, L)
+      seedTranscript(addr st)
+      # the widget owns the default; the setter hands it the extension's word
+      check st.transcriptW.thinkingLabel == "Thinking"
+      discard evalJson(L, "return neopi.ui.setHiddenThinkingLabel('Reasoning')")
+      check st.transcriptW.thinkingLabel == "Reasoning"
+      check st.hiddenThinkingLabel == "Reasoning"
+      # nil clears the state field (the widget keeps what it had until the
+      # next build, where an empty label means the widget's own default)
+      discard evalJson(L, "return neopi.ui.setHiddenThinkingLabel(nil)")
+      check st.hiddenThinkingLabel == ""
+      discard buildScreen(addr st)
+      check st.transcriptW.thinkingLabel == "Thinking"
+      # a rebuilt screen carries the extension's label
+      discard evalJson(L, "return neopi.ui.setHiddenThinkingLabel('Thought')")
+      discard buildScreen(addr st)
+      check st.transcriptW.thinkingLabel == "Thought"
+      # reset for the neighboring specs
+      discard evalJson(L, "return neopi.ui.setHiddenThinkingLabel(nil)")
+      discard buildScreen(addr st)
+      check st.transcriptW.thinkingLabel == "Thinking"
+      discard backend
+    finally:
+      removeDir(root)
+      removeFile(path)
+
+suite "/tree y /fork (ROADMAP #40)":
+  test "forkAt writes a new file with the root-to-entry path":
+    let root = freshWorkspace("neopi-tp-tui-fork")
+    let path = freshSessionPath("fork-src")
+    let forkPath = path & ".fork.jsonl"
+    try:
+      let sess = newSession(path)
+      sess.append SessionEntry(kind: ekUser, text: "root")
+      sess.append SessionEntry(kind: ekAssistant, text: "answer",
+        model: "m", provider: "p", stopReason: "stop")
+      sess.append SessionEntry(kind: ekUser, text: "branch")
+      # fork at entry 2: the path root(1) -> 2
+      sess.forkAt(2, forkPath)
+      let forked = newSession(forkPath)
+      let history = forked.history()
+      check history.len == 2
+      check history[0].text == "root"
+      check history[1].text == "answer"
+      # the source file is untouched
+      check newSession(path).history().len == 3
+      # an unknown id raises
+      expect SessionError:
+        sess.forkAt(999, forkPath & ".x")
+    finally:
+      removeDir(root)
+      removeFile(path)
+      removeFile(forkPath)
+
+  test "/tree opens the branch and Enter navigates to the chosen entry":
+    let root = freshWorkspace("neopi-tp-tui-tree")
+    let path = freshSessionPath("tree")
+    try:
+      let sess = newSession(path)
+      sess.append SessionEntry(kind: ekUser, text: "one")
+      sess.append SessionEntry(kind: ekAssistant, text: "two",
+        model: "m", provider: "p", stopReason: "stop")
+      let ext = newExtensibility(root, none(Provider), sess)
+      let L = ext.bus.state
+      var st = initTuiState("p", "m", sess, root)
+      exposeUi(L)
+      loadRuntimeEntry(L)
+      let backend = wireCompletionApp(addr st, L)
+      seedTranscript(addr st)
+      refreshFooter(addr st)
+      # /tree opens the picker with the branch's entries, newest first
+      typeText(backend, addr st, "/tree")
+      pressKey(backend, addr st, keyEnter)
+      check st.menuKind == mkTree
+      check not st.menu.isNil
+      if not st.menu.isNil:
+        check st.menu.items.len == 2
+        # the first row is the newest entry (#2)
+        check st.menu.items[0].description == "2"
+      # Enter navigates to that entry: the active branch shrinks to #2
+      pressKey(backend, addr st, keyEnter)
+      check st.sess.currentId == 2
+      check st.menuKind == mkNone
+    finally:
+      removeDir(root)
+      removeFile(path)
+
+  test "a session_before_tree handler cancels the navigation":
+    let root = freshWorkspace("neopi-tp-tui-tree-gate")
+    let path = freshSessionPath("tree-gate")
+    try:
+      let sess = newSession(path)
+      sess.append SessionEntry(kind: ekUser, text: "one")
+      sess.append SessionEntry(kind: ekAssistant, text: "two",
+        model: "m", provider: "p", stopReason: "stop")
+      let ext = newExtensibility(root, none(Provider), sess)
+      let L = ext.bus.state
+      var st = initTuiState("p", "m", sess, root)
+      exposeUi(L)
+      loadRuntimeEntry(L)
+      discard wireCompletionApp(addr st, L)
+      seedTranscript(addr st)
+      discard evalJson(L, """
+        neopi.on("session_before_tree", function(payload)
+          return {cancel = true}
+        end)
+      """)
+      discard navigateTree(addr st, L, 1)
+      # the gate cancelled: the branch did not move
+      check st.sess.currentId == 2
     finally:
       removeDir(root)
       removeFile(path)

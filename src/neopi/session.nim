@@ -437,3 +437,41 @@ proc setLabel*(s: Session, targetId: int, label: string) =
   if not found:
     raise newException(SessionError, "no entry with id " & $targetId)
   s.append(SessionEntry(kind: ekLabel, targetId: targetId, label: label))
+
+proc forkAt*(s: Session, entryId: int, newPath: string) =
+  ## Write a NEW session file holding the path from the root to `entryId`
+  ## (pi's /fork, ROADMAP #40): the branch's entries are copied to `newPath`
+  ## with their ids and parents unchanged, so the fork resumes as a session
+  ## whose history ends where the chosen entry did. The source file is never
+  ## touched. Raises SessionError when no entry has `entryId` or the write
+  ## fails.
+  var byId = initTable[int, SessionEntry]()
+  for entry in s.entries:
+    byId[entry.id] = entry
+  if not byId.hasKey(entryId):
+    raise newException(SessionError, "no entry with id " & $entryId)
+  var branch: seq[SessionEntry]
+  var current = entryId
+  while current > 0:
+    if not byId.hasKey(current):
+      raise newException(SessionError,
+        "entry " & $current & " is missing from " & s.path)
+    let entry = byId[current]
+    branch.add entry
+    current = entry.parentId.get(0)
+  var content = ""
+  for entry in reversed(branch):
+    toUgly(content, entryToJson(entry))
+    content.add '\n'
+  try:
+    let parent = newPath.parentDir
+    if parent.len > 0:
+      createDir(parent)
+    var file = open(newPath, fmWrite)
+    try:
+      file.write(content)
+    finally:
+      file.close()
+  except IOError:
+    raise newException(SessionError,
+      "cannot write the fork " & newPath & ": " & getCurrentExceptionMsg())

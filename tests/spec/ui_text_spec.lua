@@ -8,6 +8,15 @@
 --- odd/tasks/extension-api.md as not portable without a nimterm change.
 --- @module spec.ui_text
 
+describe("ROADMAP #40: the reasoning label", function()
+  it("setHiddenThinkingLabel is a no-op headlessly and validates its shape", function()
+    assert.are.equal(nil, neopi.ui.setHiddenThinkingLabel("Reasoning"))
+    assert.are.equal(nil, neopi.ui.setHiddenThinkingLabel(nil))
+    assert.are.equal(nil, neopi.ui.setHiddenThinkingLabel())
+    assert.has_error(function() neopi.ui.setHiddenThinkingLabel(42) end)
+  end)
+end)
+
 describe("ROADMAP #39 T3: the footer text override", function()
   it("setFooter is a no-op headlessly and validates its shape", function()
     assert.are.equal(nil, neopi.ui.setFooter("a custom footer"))

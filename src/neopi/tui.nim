@@ -455,8 +455,8 @@ type
     ## Which menu the floating slot holds. They share the widget and the rows
     ## above the composer, but not the key map: Tab completes a command into
     ## the composer, Enter resumes a session, Enter picks a model, Enter picks a
-    ## provider.
-    mkNone, mkResume, mkModel, mkProvider, mkCompletion
+    ## provider, Enter navigates the session tree.
+    mkNone, mkResume, mkModel, mkProvider, mkCompletion, mkTree
 
   ProviderPickerMode* = enum
     ## Which job the provider picker was opened for — pi's two titles over one
@@ -896,6 +896,11 @@ proc buildScreen*(state: ptr TuiState): Widget =
   # not the widget's Ctrl+O (which folds thinking and tools together): the hint
   # is the application's to name.
   state[].transcriptW.thinkingHint = " (Ctrl+T)"
+  # An extension may rename the reasoning block's word (ROADMAP #40, pi's
+  # setHiddenThinkingLabel): the field is the application's, and an empty one
+  # keeps the widget's own default.
+  if state[].hiddenThinkingLabel.len > 0:
+    state[].transcriptW.thinkingLabel = state[].hiddenThinkingLabel
   seedTranscript(state)
   let screen = NeopiScreen(transcriptW: state[].transcriptW,
     inputW: state[].inputW, footerW: state[].footerW, menu: nil,
@@ -1182,6 +1187,8 @@ proc coreCommands(): seq[MenuItem] =
   result = @[
     MenuItem(label: "resume", description: "resume a previous session"),
     MenuItem(label: "new", description: "start a new session"),
+    MenuItem(label: "tree", description: "show the session tree and navigate"),
+    MenuItem(label: "fork", description: "fork the session at an entry id"),
     MenuItem(label: "compact", description: "summarize the conversation now"),
     MenuItem(label: "model", description: "pick the provider's model"),
     MenuItem(label: "login", description: "set the provider's API key"),
@@ -1350,7 +1357,7 @@ proc closeMenu(state: ptr TuiState) =
   ## question answered by a menu that is no longer on screen — which is how an
   ## Esc on the picker silently disabled the completion. The completion has its
   ## own closer, because its Esc must keep the draft.
-  if state[].menuKind notin {mkResume, mkModel, mkProvider}:
+  if state[].menuKind notin {mkResume, mkModel, mkProvider, mkTree}:
     return
   state[].menuKind = mkNone
   state[].menu = nil
@@ -1426,7 +1433,7 @@ proc updatePickerSearch(state: ptr TuiState) =
   ## The source items, their search texts and the model rows are read at one
   ## source index in one loop. The visible items and rows therefore keep the
   ## same index, and the pick never has to recover data from a display label.
-  if state[].menuKind notin {mkResume, mkModel, mkProvider}:
+  if state[].menuKind notin {mkResume, mkModel, mkProvider, mkTree}:
     return
   if state[].menu.isNil:
     return
@@ -1539,7 +1546,7 @@ proc updateCompletion(state: ptr TuiState, L: LuaState) =
   ## this the completion would compute a prefix from the picker's query, find no
   ## match and close the slot — which is how a kind could outlive or kill a menu
   ## it does not own.
-  if state[].menuKind in {mkResume, mkModel, mkProvider}:
+  if state[].menuKind in {mkResume, mkModel, mkProvider, mkTree}:
     return
   let prefix = completionPrefix(state[].inputW.text, state[].inputW.cursor)
   var matches: seq[MenuItem] = @[]
@@ -1580,6 +1587,121 @@ proc newSessionPath*(root: string): string =
   ## (pi's layout), the file named by the epoch. It is the recipe the CLI
   ## already used twice, in one place now that `/new` needs the same name.
   sessionsDir(root) / ("run-" & ($epochTime()).replace(".", "-") & ".jsonl")
+
+proc emitGate*(L: LuaState, event: string, payload: JsonNode): bool =
+  ## Fire one session gate (pi's session_before_*) and answer whether the
+  ## operation may proceed: a handler returning {cancel = true} stops it. A
+  ## state without the runtime (no neopi.emit) lets it through — the headless
+  ## path has no handlers to ask.
+  if L.isNil: return true
+  lua_getfield(L, luaGlobalsIndex, "neopi")
+  if lua_type(L, -1) != luaTTable:
+    lua_pop(L, 1)
+    return true
+  lua_getfield(L, -1, "emit")
+  if lua_type(L, -1) != luaTFunction:
+    lua_pop(L, 2)
+    return true
+  pushString(L, event)
+  pushJson(L, payload)
+  if lua_pcall(L, 2, 1, 0) != 0:
+    lua_pop(L, 1)
+    lua_pop(L, 1)
+    return true
+  let verdict = jsonOfStack(L, -1)
+  lua_pop(L, 1)
+  lua_pop(L, 1)
+  if verdict.kind == JObject and verdict{"cancel"}.getBool(false):
+    return false
+  true
+
+proc openTree*(state: ptr TuiState) =
+  ## Open the session-tree picker (the /tree builtin, ROADMAP #40): the active
+  ## branch's entries, newest first, each row naming its entry id, kind and a
+  ## preview of its text (the labels set with setLabel show in the row). Enter
+  ## navigates the branch to the chosen entry.
+  clearModelPickerData(state)
+  var items: seq[MenuItem] = @[]
+  var texts: seq[string] = @[]
+  let branch = state[].sess.history()
+  let labels = state[].sess.labels()
+  var i = branch.len - 1
+  while i >= 0:
+    let entry = branch[i]
+    var preview = entry.text
+    if entry.kind == ekToolResult: preview = entry.toolName
+    elif entry.kind == ekCompaction: preview = entry.summary
+    elif entry.kind == ekCustom: preview = entry.customType & " " & entry.content
+    elif entry.kind == ekLabel: preview = entry.label
+    if preview.len > 40: preview = preview[0 ..< 40]
+    var label = "#" & $entry.id & " " & $entry.kind
+    if labels.hasKey(entry.id):
+      label = "★ " & labels[entry.id] & " — " & label
+    if preview.len > 0:
+      label = label & ": " & preview
+    items.add MenuItem(label: label, description: $entry.id)
+    texts.add label
+    dec i
+  if items.len == 0:
+    setCoreStatus(state, "the session is empty")
+    refreshFooter(state)
+    return
+  state[].pickerSource = items
+  state[].pickerText = texts
+  state[].menuKind = mkTree
+  state[].menu = newMenu(items, title = "session tree:")
+  if not state[].screen.isNil:
+    state[].screen.menu = state[].menu
+
+proc forkSession*(state: ptr TuiState, L: LuaState, entryId: int): string =
+  ## Fork the session at `entryId` (the /fork builtin, ROADMAP #40): write a
+  ## new session file holding the path from the root to that entry and swap the
+  ## TUI onto it, the same swap /resume performs. The source session is never
+  ## touched. The answer is the line the command reports.
+  if state[].sess.isNil:
+    return "no session to fork"
+  var target = entryId
+  if target <= 0:
+    target = state[].sess.currentId
+  if not emitGate(L, "session_before_fork",
+      %*{"entryId": target, "position": "before"}):
+    return "fork cancelled by a session_before_fork handler"
+  if state[].root.len == 0:
+    return "no workspace root to fork a session into"
+  let path = sessionsDir(state[].root) /
+    ("fork-" & ($epochTime()).replace(".", "-") & ".jsonl")
+  try:
+    state[].sess.forkAt(target, path)
+  except CatchableError as e:
+    return "cannot fork: " & e.msg
+  try:
+    let fresh = newSession(path)
+    state[].sess = fresh
+    if L != nil:
+      setRegistryPointer(L, "neopi.session", cast[pointer](fresh))
+  except CatchableError as e:
+    return "cannot open the fork: " & e.msg
+  seedTranscript(state)
+  refreshFooter(state)
+  "forked at #" & $target & " into " & path.splitFile.name
+
+proc navigateTree*(state: ptr TuiState, L: LuaState, entryId: int): string =
+  ## Navigate the session tree to `entryId` (the /tree picker's Enter):
+  ## `session_before_tree` may cancel it, then `Session.navigateTo` moves the
+  ## branch and the transcript rebuilds. The answer is the line to show.
+  if state[].sess.isNil:
+    return "no session tree"
+  if not emitGate(L, "session_before_tree", %*{
+      "preparation": {"targetId": entryId,
+        "oldLeafId": state[].sess.currentId}}):
+    return "navigation cancelled by a session_before_tree handler"
+  try:
+    state[].sess.navigateTo(entryId)
+  except CatchableError as e:
+    return "cannot navigate: " & e.msg
+  seedTranscript(state)
+  refreshFooter(state)
+  "navigated to #" & $entryId
 
 proc startNewSession*(state: ptr TuiState, L: LuaState): string =
   ## Start a fresh session (the `/new` builtin): a new file in the workspace's
@@ -1951,6 +2073,22 @@ proc runCommand(state: ptr TuiState, L: LuaState, text: string) =
   if command == "/new":
     state[].inputW.clear()
     appendStatusLine(state, startNewSession(state, L))
+    return
+  if command == "/tree":
+    state[].inputW.clear()
+    openTree(state)
+    return
+  if command == "/fork":
+    state[].inputW.clear()
+    let rest = command.substr("/fork".len).strip
+    var id = 0
+    if rest.len > 0:
+      try:
+        id = parseInt(rest)
+      except ValueError:
+        appendStatusLine(state, "/fork takes an entry id or nothing")
+        return
+    appendStatusLine(state, forkSession(state, L, id))
     return
   if command == "/compact":
     state[].inputW.clear()
@@ -2418,6 +2556,28 @@ proc luaUiHeader(L: LuaState): cint {.cdecl.} =
   lua_pushnil(L)
   result = 1
 
+proc luaUiSetHiddenThinkingLabel(L: LuaState): cint {.cdecl.} =
+  ## Lua-side `neopi.ui.setHiddenThinkingLabel(label|nil)`: rename the word
+  ## the reasoning block leads with (ROADMAP #40, pi's
+  ## setHiddenThinkingLabel). It is a TEXT setter: nil or an empty string
+  ## restores the widget's own default. A no-op without the TUI.
+  let state = cast[ptr TuiState](getRegistryPointer(L, tuiStateRegistryKey))
+  if lua_gettop(L) > 1:
+    raiseLuaError(L, "neopi.ui.setHiddenThinkingLabel expects (label: string|nil)")
+  var label = ""
+  if lua_gettop(L) == 1 and lua_type(L, 1) != luaTNil:
+    if lua_type(L, 1) != luaTString:
+      raiseLuaError(L,
+        "neopi.ui.setHiddenThinkingLabel expects (label: string|nil)")
+    label = $lua_tolstring(L, 1, nil)
+  if not state.isNil:
+    state[].hiddenThinkingLabel = label
+    if not state[].transcriptW.isNil:
+      state[].transcriptW.thinkingLabel = label
+      state[].transcriptW.invalidateLines()
+  lua_pushnil(L)
+  result = 1
+
 proc luaUiSetFooter(L: LuaState): cint {.cdecl.} =
   ## Lua-side `neopi.ui.setFooter(line|lines|nil)`: the TEXT form of pi's
   ## setFooter (ROADMAP #39 T3). pi takes a component factory, which Lua
@@ -2507,6 +2667,8 @@ proc exposeUi*(L: LuaState) =
   lua_setfield(L, -2, "header")
   lua_pushcfunction(L, luaUiSetFooter)
   lua_setfield(L, -2, "setFooter")
+  lua_pushcfunction(L, luaUiSetHiddenThinkingLabel)
+  lua_setfield(L, -2, "setHiddenThinkingLabel")
   lua_pushcfunction(L, luaUiStatus)
   lua_setfield(L, -2, "status")
   lua_pushcfunction(L, luaUiWidget)
@@ -2780,6 +2942,17 @@ proc wireApp*(state: ptr TuiState, L: LuaState, app: var App) =
         let menu = state[].screen.menu
         if menu.items.len > 0:
           let picked = menu.items[menu.selected]
+          if state[].menuKind == mkTree:
+            var target = 0
+            try:
+              target = parseInt(picked.description)
+            except ValueError:
+              target = 0
+            closeMenu(state)
+            if target > 0:
+              appendStatusLine(state, navigateTree(state, L, target))
+            app.invalidate()
+            return eventHandled
           resumeSession(state, L, picked.description)
         return eventHandled
       of keyEscape:
