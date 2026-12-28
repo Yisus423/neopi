@@ -37,7 +37,7 @@
 ## the outcome as a table; the agent loop fires the tool_call/tool_result
 ## hooks through it for every tool execution.
 
-import std/[json, options]
+import std/[json, options, os]
 import neopi/lua
 import neopi/hooks
 import neopi/provider
@@ -62,6 +62,17 @@ proc raiseLuaError(L: LuaState, message: string) {.noreturn.} =
   discard lua_error(L)
 
 type
+  RegisteredProvider = object
+    ## One `neopi.provider.register` entry (ROADMAP #39 T5): the endpoint
+    ## spec the extension registered, in registration order, replace by
+    ## name. The registry lives HERE, next to the live holder, not in a Lua
+    ## table: it survives regardless of the load order (the exposure runs
+    ## before init.lua), and `apiKey` never crosses back into Lua — it lands
+    ## only in the live Provider's field.
+    name: string
+    baseUrl: string
+    requiresKey: bool
+
   ProviderContext = object
     ## Per-interpreter context shared by the generate, stream, and setScripted
     ## closures: the current backing provider, swapped by setScripted or by
@@ -73,6 +84,11 @@ type
     ## never released (the GC does not know the raw allocation), so the
     ## backing lives as long as the closures do — the process lifetime.
     provider: Option[Provider]
+    registered: seq[RegisteredProvider]
+      ## The registrations `neopi.provider.register` made (ROADMAP #39 T5),
+      ## in registration order, replace by name (the tools'/commands' rule).
+      ## The live provider and this list are independent: setScripted swaps
+      ## the holder and leaves the registrations alone.
 
 const
   sessionRegistryKey = "neopi.session"
@@ -139,6 +155,27 @@ proc makeLuaToolExecute(L: LuaState,
     result = $lua_tolstring(L, -1, nil)
     lua_pop(L, 1)
 
+proc toolIsActive(L: LuaState, name: string): bool =
+  ## Whether the runtime's active tool set lets `name` reach the model
+  ## (ROADMAP #39 T1): consult `neopi.isToolActive`, the runtime entry's own
+  ## filter. A state without the runtime entry or without that function (a
+  ## bare extensibility in a test) keeps every tool.
+  lua_getfield(L, luaGlobalsIndex, "neopi")
+  if lua_type(L, -1) != luaTTable:
+    lua_pop(L, 1)
+    return true
+  lua_getfield(L, -1, "isToolActive")
+  if lua_type(L, -1) != luaTFunction:
+    lua_pop(L, 2)
+    return true
+  pushString(L, name)
+  if lua_pcall(L, 1, 1, 0) != 0:
+    lua_pop(L, 1)
+    lua_pop(L, 1)
+    return true
+  result = lua_type(L, -1) == luaTBoolean and lua_toboolean(L, -1) != 0
+  lua_pop(L, 2)
+
 proc registeredToolsOf(L: LuaState, fnRefs: var seq[cint]): seq[Tool] =
   ## The runtime registry's registered tools: call `neopi.registeredTools()`
   ## (the runtime entry registers it on the neopi table) and map each
@@ -200,8 +237,11 @@ proc registeredToolsOf(L: LuaState, fnRefs: var seq[cint]): seq[Tool] =
     # the generate call; the unref below releases it after the response.
     let fnRef = luaL_ref(L, luaRegistryIndex)
     fnRefs.add fnRef
-    result.add Tool(name: name, description: description,
-      inputSchema: schema, execute: makeLuaToolExecute(L, fnRef))
+    # ROADMAP #39 T1: the active tool set narrows the registry too — a tool
+    # the extension switched OFF stays registered but never reaches the model.
+    if toolIsActive(L, name):
+      result.add Tool(name: name, description: description,
+        inputSchema: schema, execute: makeLuaToolExecute(L, fnRef))
     lua_pop(L, 4)
   lua_pop(L, 2)
 
@@ -391,6 +431,83 @@ proc luaProviderSetScripted(L: LuaState): cint {.cdecl.} =
   lua_pushnil(L)
   result = 1
 
+proc luaProviderRegister(L: LuaState): cint {.cdecl.} =
+  ## Lua-side `neopi.provider.register(name, config)` (ROADMAP #39 T5, pi's
+  ## registerProvider at the scope neopi's architecture allows): register an
+  ## OpenAI-compatible endpoint spec and install it as the LIVE provider —
+  ## the SAME holder setScripted and the core's setProvider write, so the
+  ## next generate/stream talks to the new endpoint. The config is
+  ## {baseUrl = string (required, non-empty), apiKey = string? (default ""
+  ## = keyless), requiresKey = bool? (default false)}. A bad shape raises a
+  ## clear Lua error and leaves the holder untouched. A native `stream` fn
+  ## is NOT injectable: the transport is private to wire.nim, so register
+  ## covers endpoints only. Re-registering a name replaces the spec (the
+  ## registries' rule) AND re-installs it live; the last writer of the
+  ## holder wins (a later setScripted replaces the live provider and keeps
+  ## the registrations).
+  let context = cast[ptr ProviderContext](lua_touserdata(L, luaUpvalueIndex(1)))
+  if lua_gettop(L) != 2 or lua_type(L, 1) != luaTString or
+      $lua_tolstring(L, 1, nil) == "" or lua_type(L, 2) != luaTTable:
+    raiseLuaError(L,
+      "neopi.provider.register expects (name: string, config: " &
+      "{baseUrl = string, apiKey = string?, requiresKey = boolean?})")
+  let name = $lua_tolstring(L, 1, nil)
+  lua_getfield(L, 2, "baseUrl")
+  if lua_type(L, -1) != luaTString or $lua_tolstring(L, -1, nil) == "":
+    raiseLuaError(L,
+      "neopi.provider.register: config.baseUrl must be a non-empty string")
+  let baseUrl = $lua_tolstring(L, -1, nil)
+  lua_getfield(L, 2, "apiKey")
+  if lua_type(L, -1) != luaTString and lua_type(L, -1) != luaTNil:
+    raiseLuaError(L,
+      "neopi.provider.register: config.apiKey must be a string")
+  let apiKey =
+    if lua_type(L, -1) == luaTString: $lua_tolstring(L, -1, nil)
+    else: ""
+  lua_getfield(L, 2, "requiresKey")
+  if lua_type(L, -1) != luaTBoolean and lua_type(L, -1) != luaTNil:
+    raiseLuaError(L,
+      "neopi.provider.register: config.requiresKey must be a boolean")
+  let requiresKey = lua_type(L, -1) == luaTBoolean and
+    lua_toboolean(L, -1) != 0
+  lua_settop(L, 2)
+  # The live provider first (newProvider with the spec the contract fixes:
+  # id/label = name, envVar = "", the given baseUrl and key). A failure
+  # here leaves the holder untouched.
+  context[].provider = some(newProvider(
+    ProviderSpec(id: name, baseUrl: baseUrl, envVar: "",
+      requiresKey: requiresKey, label: name), apiKey))
+  # Replace by NAME, the registries' rule: order keeps, no duplicate entry.
+  for i, entry in context[].registered:
+    if entry.name == name:
+      context[].registered[i] = RegisteredProvider(name: name,
+        baseUrl: baseUrl, requiresKey: requiresKey)
+      lua_pushnil(L)
+      return
+  context[].registered.add RegisteredProvider(name: name, baseUrl: baseUrl,
+    requiresKey: requiresKey)
+  lua_pushnil(L)
+
+proc luaProviderRegistered(L: LuaState): cint {.cdecl.} =
+  ## Lua-side `neopi.provider.registered()`: the registered endpoint specs
+  ## in registration order, replace by name — an array of
+  ## {name, baseUrl, requiresKey}. apiKey does NOT cross back into Lua: it
+  ## landed only in the live Provider's field.
+  let context = cast[ptr ProviderContext](lua_touserdata(L, luaUpvalueIndex(1)))
+  if lua_gettop(L) != 0:
+    raiseLuaError(L, "neopi.provider.registered takes no arguments")
+  lua_createtable(L, cint(context[].registered.len), 0)
+  for i, entry in context[].registered:
+    lua_createtable(L, 0, 3)
+    pushString(L, entry.name)
+    lua_setfield(L, -2, "name")
+    pushString(L, entry.baseUrl)
+    lua_setfield(L, -2, "baseUrl")
+    lua_pushboolean(L, cint(entry.requiresKey))
+    lua_setfield(L, -2, "requiresKey")
+    lua_rawseti(L, -2, cint(i + 1))
+  result = 1
+
 proc makeLuaStreamEvent(L: LuaState,
     fnRef: cint): StreamCallback =
   ## The StreamCallback bridging to a Lua onEvent function: push the
@@ -495,12 +612,13 @@ proc luaProviderStream(L: LuaState): cint {.cdecl.} =
 
 proc exposeProvider*(L: LuaState, backing: Option[Provider]) =
   ## Expose the `neopi.provider` table inside the existing `neopi` table:
-  ## generate(config), stream(config, onEvent), and setScripted(steps), all
-  ## closures carrying the provider context as their first upvalue. The
-  ## context is a singleton per interpreter: a second call reuses the context
-  ## already stored under providerRegistryKey and adopts `backing`, so the
-  ## closures and the core keep reading ONE holder. Requires `neopi` to exist
-  ## (newHookBus creates it).
+  ## generate(config), stream(config, onEvent), setScripted(steps),
+  ## register(name, config), and registered() — all closures carrying the
+  ## provider context as their first upvalue. The context is a singleton per
+  ## interpreter: a second call reuses the context already stored under
+  ## providerRegistryKey and adopts `backing`, so the closures and the core
+  ## keep reading ONE holder. Requires `neopi` to exist (newHookBus creates
+  ## it).
   var context = cast[ptr ProviderContext](
     getRegistryPointer(L, providerRegistryKey))
   if context.isNil:
@@ -512,7 +630,7 @@ proc exposeProvider*(L: LuaState, backing: Option[Provider]) =
     lua_pop(L, 1)
     raise LuaError.newException(
       "exposeProvider requires the neopi table (call newHookBus first)")
-  lua_createtable(L, 0, 3)
+  lua_createtable(L, 0, 5)
   lua_pushlightuserdata(L, cast[pointer](context))
   lua_pushcclosure(L, luaProviderGenerate, 1)
   lua_setfield(L, -2, "generate")
@@ -522,6 +640,12 @@ proc exposeProvider*(L: LuaState, backing: Option[Provider]) =
   lua_pushlightuserdata(L, cast[pointer](context))
   lua_pushcclosure(L, luaProviderSetScripted, 1)
   lua_setfield(L, -2, "setScripted")
+  lua_pushlightuserdata(L, cast[pointer](context))
+  lua_pushcclosure(L, luaProviderRegister, 1)
+  lua_setfield(L, -2, "register")
+  lua_pushlightuserdata(L, cast[pointer](context))
+  lua_pushcclosure(L, luaProviderRegistered, 1)
+  lua_setfield(L, -2, "registered")
   lua_setfield(L, -2, "provider")
   lua_pop(L, 1)
 
@@ -604,6 +728,26 @@ proc luaEmit(L: LuaState): cint {.cdecl.} =
     lua_pushboolean(L, 1)
     lua_setfield(L, -2, "continueRun")
   result = 1
+
+proc exposeArgv*(L: LuaState) =
+  ## Expose the process argv as `neopi.argv`, a read-only array of the raw
+  ## argument strings (ROADMAP #39 T4): the registered flags are consumed
+  ## post-parse, so the argv is the only channel they read through, and it
+  ## is raw — parseArgs' semantics stay untouched. The assignment happens in
+  ## Lua (`neopi.argv = ...`), so "read-only" is the contract, not a
+  ## mechanism — the same posture as the registries, which the core reads
+  ## and the runtime owns. Requires `neopi` to exist (newHookBus creates it).
+  lua_getfield(L, luaGlobalsIndex, "neopi")
+  if lua_type(L, -1) != luaTTable:
+    lua_pop(L, 1)
+    raise LuaError.newException(
+      "exposeArgv requires the neopi table (call newHookBus first)")
+  lua_createtable(L, cint(commandLineParams().len), 0)
+  for i, arg in commandLineParams():
+    pushString(L, arg)
+    lua_rawseti(L, -2, cint(i + 1))
+  lua_setfield(L, -2, "argv")
+  lua_pop(L, 1)
 
 proc exposeEmit*(L: LuaState) =
   ## Expose `neopi.emit(event, payload)` on the existing `neopi` table: fire
@@ -755,6 +899,54 @@ proc luaSessionNavigate(L: LuaState): cint {.cdecl.} =
   lua_pushnil(L)
   result = 1
 
+proc luaSessionSetName(L: LuaState): cint {.cdecl.} =
+  ## Lua-side `neopi.session:setName(name)`: the session title (pi's
+  ## setSessionName, ROADMAP #39 T2). The empty string clears it.
+  let s = cast[Session](getRegistryPointer(L, sessionRegistryKey))
+  if s.isNil or lua_gettop(L) != 2 or lua_type(L, 1) != luaTTable or
+      lua_type(L, 2) != luaTString:
+    raiseLuaError(L, "neopi.session.setName expects (name: string)")
+  let name = $lua_tolstring(L, 2, nil)
+  try:
+    s.setSessionName(name)
+  except CatchableError as e:
+    raiseLuaError(L, "neopi.session.setName failed: " & e.msg)
+  lua_pushnil(L)
+  result = 1
+
+proc luaSessionGetName(L: LuaState): cint {.cdecl.} =
+  ## Lua-side `neopi.session:getName()`: the session title, or nil when the
+  ## session has none (pi's getSessionName, ROADMAP #39 T2).
+  let s = cast[Session](getRegistryPointer(L, sessionRegistryKey))
+  if s.isNil or lua_gettop(L) != 1 or lua_type(L, 1) != luaTTable:
+    raiseLuaError(L, "neopi.session.getName takes no arguments")
+  let name = s.sessionName()
+  if name.len == 0:
+    lua_pushnil(L)
+  else:
+    pushString(L, name)
+  result = 1
+
+proc luaSessionSetLabel(L: LuaState): cint {.cdecl.} =
+  ## Lua-side `neopi.session:setLabel(targetId, label)`: set or clear an
+  ## entry's label (pi's setLabel, ROADMAP #39 T2). A nil label clears it.
+  let s = cast[Session](getRegistryPointer(L, sessionRegistryKey))
+  if s.isNil or lua_gettop(L) != 3 or lua_type(L, 1) != luaTTable or
+      lua_type(L, 2) != luaTNumber or
+      (lua_type(L, 3) != luaTString and lua_type(L, 3) != luaTNil):
+    raiseLuaError(L,
+      "neopi.session.setLabel expects (targetId: number, label: string?)")
+  let targetId = int(lua_tointeger(L, 2))
+  let label =
+    if lua_type(L, 3) == luaTString: $lua_tolstring(L, 3, nil)
+    else: ""
+  try:
+    s.setLabel(targetId, label)
+  except CatchableError as e:
+    raiseLuaError(L, "neopi.session.setLabel failed: " & e.msg)
+  lua_pushnil(L)
+  result = 1
+
 proc exposeSession*(L: LuaState, session: Session) =
   ## Expose the `neopi.session` table inside the existing `neopi` table:
   ## append, history, and navigate, all bound to the Nim `session` through
@@ -765,13 +957,19 @@ proc exposeSession*(L: LuaState, session: Session) =
     lua_pop(L, 1)
     raise LuaError.newException(
       "exposeSession requires the neopi table (call newHookBus first)")
-  lua_createtable(L, 0, 3)
+  lua_createtable(L, 0, 7)
   lua_pushcfunction(L, luaSessionAppend)
   lua_setfield(L, -2, "append")
   lua_pushcfunction(L, luaSessionHistory)
   lua_setfield(L, -2, "history")
   lua_pushcfunction(L, luaSessionNavigate)
   lua_setfield(L, -2, "navigate")
+  lua_pushcfunction(L, luaSessionSetName)
+  lua_setfield(L, -2, "setName")
+  lua_pushcfunction(L, luaSessionGetName)
+  lua_setfield(L, -2, "getName")
+  lua_pushcfunction(L, luaSessionSetLabel)
+  lua_setfield(L, -2, "setLabel")
   lua_setfield(L, -2, "session")
   lua_pop(L, 1)
 {.pop.}

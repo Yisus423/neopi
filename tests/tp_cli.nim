@@ -79,3 +79,20 @@ suite "the CLI's option values":
         break
     check declared.len > 0
     check Version == declared
+
+suite "the CLI surface the extension flags ride on (ROADMAP #39 T4)":
+  # registerFlag/getFlag consume the argv AFTER parseArgs, so the parser's
+  # own semantics must not move to make room for them: these pin the exact
+  # behavior the T4 slice promised not to touch.
+  test "an unknown --option is still an error, not a captured flag":
+    expect CliParseError:
+      discard parseArgs(@["--extflag"])
+
+  test "the built-in options still parse in both forms alongside the prompt":
+    let parsed = parseArgs(@["--provider=groq", "--model", "m9", "the prompt"])
+    check parsed.provider == "groq"
+    check parsed.sawProvider == true
+    check parsed.model == "m9"
+    check parsed.prompt == "the prompt"
+    check parsed.wantsHelp == false
+    check parsed.wantsVersion == false

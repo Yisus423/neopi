@@ -48,6 +48,10 @@ proc newExtensibility*(workspaceRoot: string, provider = none(Provider),
     exposeSession(result.bus.state, session)
   exposeProvider(result.bus.state, provider)
   exposeEmit(result.bus.state)
+  # The process argv, read-only (ROADMAP #39 T4): the registered flags are
+  # consumed post-parse, so the argv exposure is the ONLY channel the flags
+  # read through — the runtime loads after parseArgs and cannot influence it.
+  exposeArgv(result.bus.state)
   if workspaceRoot.len == 0:
     return
   let bus = result.bus

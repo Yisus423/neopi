@@ -11,6 +11,25 @@ local toolset = require("tools")
 
 local agent = {}
 
+--- The runtime's agent tools filtered by the active tool set (ROADMAP #39
+--- T1): pi's setActiveTools narrows what the model sees. The filter is the
+--- runtime entry's neopi.isToolActive when the runtime is loaded; a state
+--- without it (or with no narrowing) keeps every tool.
+--- @return table[] -- the tools the next request carries
+local function activeTools()
+  local all = toolset.agentTools()
+  if type(neopi.isToolActive) ~= "function" then
+    return all
+  end
+  local kept = {}
+  for _, t in ipairs(all) do
+    if neopi.isToolActive(t.name) then
+      kept[#kept + 1] = t
+    end
+  end
+  return kept
+end
+
 --- Map the session history onto provider messages (the projection): user
 --- and assistant entries contribute their text, tool results contribute
 --- their output as a user message (tool results travel as user-message
@@ -393,7 +412,7 @@ function agent.runTurn(session, config)
   local request = {
     model = config.model,
     messages = messages,
-    tools = toolset.agentTools(),
+    tools = activeTools(),
   }
   if system then
     request.system = system

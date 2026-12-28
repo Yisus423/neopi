@@ -445,6 +445,82 @@ suite "exposure session":
       removeDir(root)
       removeFile(path)
 
+suite "exposure provider register":
+  test "register builds the provider through newProvider and makes it live":
+    let root = freshWorkspace("neopi-tp-expose-register")
+    let path = freshSessionPath("register")
+    try:
+      let ext = newExtensibility(root, none(Provider), newSession(path))
+      let L = ext.bus.state
+      runScript(L, "neopi.provider.register('local', " &
+        "{baseUrl = 'https://example.test/v1', apiKey = 'secret-key'})")
+      # The SAME holder the closures read: register installed the provider
+      # through newProvider with the spec the contract fixes.
+      let provider = currentProvider(L)
+      check provider.isSome
+      check provider.get.name == "local"
+      check provider.get.baseUrl == "https://example.test/v1"
+      check provider.get.apiKey == "secret-key"
+    finally:
+      removeDir(root)
+      removeFile(path)
+
+  test "register defaults: keyless and requiresKey false":
+    let root = freshWorkspace("neopi-tp-expose-register2")
+    let path = freshSessionPath("register2")
+    try:
+      let ext = newExtensibility(root, none(Provider), newSession(path))
+      let L = ext.bus.state
+      runScript(L, "neopi.provider.register('ollama-local', " &
+        "{baseUrl = 'http://127.0.0.1:11434/v1', requiresKey = true})")
+      let provider = currentProvider(L)
+      check provider.isSome
+      check provider.get.apiKey == ""
+      check provider.get.name == "ollama-local"
+    finally:
+      removeDir(root)
+      removeFile(path)
+
+  test "register validates its shape and leaves the holder untouched":
+    let root = freshWorkspace("neopi-tp-expose-register3")
+    let path = freshSessionPath("register3")
+    try:
+      let ext = newExtensibility(root, none(Provider), newSession(path))
+      let L = ext.bus.state
+      runScript(L, "neopi.provider.register('good', " &
+        "{baseUrl = 'https://good.test/v1'})")
+      expect LuaError:
+        runScript(L, "neopi.provider.register('bad', {})")
+      expect LuaError:
+        runScript(L, "neopi.provider.register('bad', {baseUrl = 42})")
+      expect LuaError:
+        runScript(L, "neopi.provider.register('', {baseUrl = 'u'})")
+      # The failed registrations did not touch the live provider.
+      let provider = currentProvider(L)
+      check provider.isSome
+      check provider.get.name == "good"
+    finally:
+      removeDir(root)
+      removeFile(path)
+
+  test "register replaces the live provider by name":
+    let root = freshWorkspace("neopi-tp-expose-register4")
+    let path = freshSessionPath("register4")
+    try:
+      let ext = newExtensibility(root, none(Provider), newSession(path))
+      let L = ext.bus.state
+      runScript(L, "neopi.provider.register('first', " &
+        "{baseUrl = 'https://first.test/v1'})")
+      runScript(L, "neopi.provider.register('second', " &
+        "{baseUrl = 'https://second.test/v1'})")
+      let provider = currentProvider(L)
+      check provider.isSome
+      check provider.get.name == "second"
+      check provider.get.baseUrl == "https://second.test/v1"
+    finally:
+      removeDir(root)
+      removeFile(path)
+
 suite "user config":
   test "loads the user config and registers a command":
     let root = freshWorkspace("neopi-tp-expose-config")
