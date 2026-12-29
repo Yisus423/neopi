@@ -3995,3 +3995,70 @@ suite "/tree y /fork (ROADMAP #40)":
     finally:
       removeDir(root)
       removeFile(path)
+
+suite "the async wait (ROADMAP #29 A1)":
+  test "neopi.wait pumps the app until the predicate is true":
+    # The cheap gate-shaped primitive: a handler asks a question, then waits
+    # for the answer. The pump is the app's own dispatch — the keys answer the
+    # question while the handler is suspended.
+    let root = freshWorkspace("neopi-tp-wait")
+    let path = freshSessionPath("wait")
+    try:
+      let sess = newSession(path)
+      let ext = newExtensibility(root, none(Provider), sess)
+      let L = ext.bus.state
+      var st = initTuiState("p", "m", sess, root)
+      exposeUi(L)
+      loadRuntimeEntry(L)
+      let backend = wireFakeApp(addr st)
+      exposeTuiSink(L, addr st, "scripted")
+      wireApp(addr st, L, st.app)
+      # The predicate becomes true when the queued key runs a shortcut: the
+      # pump is what dispatches the key while the wait is suspended.
+      backend.events.add UiEvent(kind: uiKey, key: keyChar, text: "x")
+      runScript(L, """
+        scripted_wait_seen = false
+        neopi.registerShortcut("x", {handler = function()
+          scripted_wait_seen = true
+        end})
+      """)
+      # The wait: true only after the pump dispatched the key to the shortcut.
+      let got = evalString(L, """
+        return tostring(neopi.wait(function()
+          return scripted_wait_seen
+        end, 2000))
+      """)
+      check got == "true"
+      check evalString(L, "return tostring(scripted_wait_seen)") == "true"
+    finally:
+      removeDir(root)
+      removeFile(path)
+
+  test "neopi.wait returns false when the timeout expires":
+    let root = freshWorkspace("neopi-tp-wait-timeout")
+    let path = freshSessionPath("wait-timeout")
+    try:
+      let sess = newSession(path)
+      let ext = newExtensibility(root, none(Provider), sess)
+      let L = ext.bus.state
+      var st = initTuiState("p", "m", sess, root)
+      exposeUi(L)
+      loadRuntimeEntry(L)
+      let backend = wireFakeApp(addr st)
+      exposeTuiSink(L, addr st, "scripted")
+      wireApp(addr st, L, st.app)
+      let got = evalString(L, """
+        return tostring(neopi.wait(function() return false end, 50))
+      """)
+      check got == "false"
+    finally:
+      removeDir(root)
+      removeFile(path)
+
+  test "neopi.wait without a TUI returns true at once for a true predicate":
+    # Headless (print mode, specs): no app to pump. A true predicate answers
+    # without waiting; the timeout still applies to a false one.
+    let ext = newExtensibility("", none(Provider), nil)
+    let L = ext.bus.state
+    exposeUi(L)
+    check evalString(L, "return tostring(neopi.wait(function() return true end, 50))") == "true"

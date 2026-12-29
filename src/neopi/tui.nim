@@ -2648,6 +2648,65 @@ proc luaUiWidget(L: LuaState): cint {.cdecl.} =
   lua_pushnil(L)
   result = 1
 
+proc luaWait(L: LuaState): cint {.cdecl.} =
+  ## Lua-side `neopi.wait(predicate, timeoutMs?)` (ROADMAP #29 A1): pump the
+  ## app — the same `tuiPump` the stream sink and the child wait use — until
+  ## the predicate returns true, returning true, or until the timeout
+  ## (default 5000ms) expires, returning false. This is the `vim.wait`-shaped
+  ## primitive the audit names first: a handler can ask a question, then wait
+  ## for the answer, and the frame keeps painting and the keys keep answering
+  ## while it waits.
+  ##
+  ## The predicate is called from Lua on every pump tick; the pump drains the
+  ## app's own dispatch (keys, menus, questions). Without a TUI (print mode,
+  ## headless specs) there is no app to pump: a true predicate answers at
+  ## once, and a false one waits out the timeout (sleeping, not spinning).
+  let state = cast[ptr TuiState](getRegistryPointer(L, tuiStateRegistryKey))
+  let shape = "neopi.wait expects (predicate: function, timeoutMs?: number)"
+  if lua_gettop(L) < 1 or lua_gettop(L) > 2 or lua_type(L, 1) != luaTFunction:
+    raiseLuaError(L, shape)
+  var timeoutMs = 5000
+  if lua_gettop(L) == 2:
+    if lua_type(L, 2) != luaTNumber:
+      raiseLuaError(L, shape)
+    timeoutMs = int(lua_tonumber(L, 2))
+    if timeoutMs < 0:
+      raiseLuaError(L, "neopi.wait expects a non-negative timeout")
+  # `luaL_ref` pops the TOP of the stack: push the predicate (arg 1) so the
+  # ref points at the function, not at the timeout number that was on top.
+  lua_pushvalue(L, 1)
+  let predicate = luaL_ref(L, luaRegistryIndex)
+  var answered = false
+  try:
+    let deadline = epochTime() * 1000 + float(timeoutMs)
+    while true:
+      # Ask the predicate. A predicate error propagates (the caller's pcall
+      # contains it); a truthy result ends the wait.
+      lua_rawgeti(L, luaRegistryIndex, predicate)
+      if lua_pcall(L, 0, 1, 0) != 0:
+        let message = luaStackMessage(L)
+        lua_pop(L, 1)
+        raise newException(LuaError, message)
+      let truthy = lua_toboolean(L, -1) != 0
+      lua_pop(L, 1)
+      if truthy:
+        answered = true
+        break
+      if epochTime() * 1000 >= deadline:
+        break
+      if not state.isNil and state[].appReady:
+        # The app's own dispatch: keys, questions, the frame. The pump may
+        # report an abort; the wait still ends by its predicate or timeout.
+        discard pumpApp(state)
+        presentApp(state)
+      else:
+        # No app to pump: sleep a tick so a false predicate does not spin.
+        sleep(10)
+  finally:
+    luaL_unref(L, luaRegistryIndex, predicate)
+  lua_pushboolean(L, cint(answered))
+  result = 1
+
 {.pop.}
 
 proc exposeUi*(L: LuaState) =
@@ -2686,6 +2745,9 @@ proc exposeUi*(L: LuaState) =
   lua_pushcfunction(L, luaUiInput)
   lua_setfield(L, -2, "input")
   lua_setfield(L, -2, "ui")
+  # `neopi.wait` sits at the top level (it pumps the app, not a UI widget).
+  lua_pushcfunction(L, luaWait)
+  lua_setfield(L, -2, "wait")
   # The guard extensions need to skip UI work instead of calling a no-op: the
   # TUI flips it in exposeTuiSink, and it is the one read a headless mode can
   # act on. It belongs to `neopi` (the mode), not inside `neopi.ui` — setting
