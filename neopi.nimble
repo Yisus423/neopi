@@ -18,7 +18,7 @@ requires "nim >= 2.0.0"
 # nimterm is OUR fork (upstream `martineastwood/nimterm` is the one that got
 # deleted once); the SSE parser's package name is `server_sent_events` even
 # though its module is `sse`.
-requires "https://github.com/Yisus423/nimterm#aa31d35"
+requires "https://github.com/Yisus423/nimterm#d352e62"
 requires "https://github.com/iceberg-work/sse#87934ce"
 # chronos is pinned by EXACT VERSION, not by commit URL: 4.0.4 is also installed
 # for `nimlangserver`, but the two copies carry DIFFERENT versions, and Nim's
