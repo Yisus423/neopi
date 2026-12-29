@@ -4062,3 +4062,81 @@ suite "the async wait (ROADMAP #29 A1)":
     let L = ext.bus.state
     exposeUi(L)
     check evalString(L, "return tostring(neopi.wait(function() return true end, 50))") == "true"
+
+
+  test "a tool_call handler can ASK (the permission gate) with neopi.wait":
+    # ROADMAP #29 A2: pi's permission-gate shape. A tool_call handler opens
+    # ui.confirm, waits for the answer with neopi.wait (the pump runs the
+    # question's keys), and returns false (block) or true based on it.
+    let root = freshWorkspace("neopi-tp-gate")
+    let path = freshSessionPath("gate")
+    try:
+      let sess = newSession(path)
+      let ext = newExtensibility(root, none(Provider), sess)
+      let L = ext.bus.state
+      var st = initTuiState("p", "m", sess, root)
+      exposeUi(L)
+      loadRuntimeEntry(L)
+      let backend = wireFakeApp(addr st)
+      exposeTuiSink(L, addr st, "scripted")
+      wireApp(addr st, L, st.app)
+      runScript(L, """
+        gate_verdict = nil
+        neopi.on("tool_call", function(p)
+          if p.tool ~= "bash" then return true end
+          gate_verdict = nil
+          local answered = false
+          neopi.ui.confirm("Allow?", "run " .. tostring(p.args and p.args.command or ""),
+            function(ok) gate_verdict = ok; answered = true end)
+          neopi.wait(function() return answered end, 2000)
+          if gate_verdict == true then return true end
+          return false, "the user said no"
+        end)
+      """)
+      # The key answers the question (Enter on the first option, "Yes"): the
+      # pump inside neopi.wait dispatches it.
+      backend.events.add UiEvent(kind: uiKey, key: keyEnter)
+      let got = evalString(L, """
+        local o = neopi.emit("tool_call", {tool = "bash", args = {command = "rm -rf /"}})
+        return tostring(o.allowed) .. ":" .. tostring(gate_verdict)
+      """)
+      check got == "true:true"
+    finally:
+      removeDir(root)
+      removeFile(path)
+
+  test "the gate blocks when the answer is no (Esc)":
+    let root = freshWorkspace("neopi-tp-gate-no")
+    let path = freshSessionPath("gate-no")
+    try:
+      let sess = newSession(path)
+      let ext = newExtensibility(root, none(Provider), sess)
+      let L = ext.bus.state
+      var st = initTuiState("p", "m", sess, root)
+      exposeUi(L)
+      loadRuntimeEntry(L)
+      let backend = wireFakeApp(addr st)
+      exposeTuiSink(L, addr st, "scripted")
+      wireApp(addr st, L, st.app)
+      runScript(L, """
+        gate_verdict = nil
+        neopi.on("tool_call", function(p)
+          gate_verdict = nil
+          local answered = false
+          neopi.ui.confirm("Allow?", "really?",
+            function(ok) gate_verdict = ok; answered = true end)
+          neopi.wait(function() return answered end, 2000)
+          if gate_verdict == true then return true end
+          return false, "blocked by the gate"
+        end)
+      """)
+      # Esc cancels the question: confirm answers false, the gate blocks.
+      backend.events.add UiEvent(kind: uiKey, key: keyEscape)
+      let got = evalString(L, """
+        local o = neopi.emit("tool_call", {tool = "bash", args = {command = "x"}})
+        return tostring(o.allowed) .. ":" .. tostring(o.reason)
+      """)
+      check got == "false:blocked by the gate"
+    finally:
+      removeDir(root)
+      removeFile(path)
