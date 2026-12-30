@@ -29,7 +29,7 @@ solves today's problem by cooperation; this removes the cooperation.
 |---|---|---|---|---|
 | A1 | `neopi.wait(predicate)` — pump the app (the same `tuiPump`) until the predicate is true, with a timeout/abort; the cheap gate-shaped primitive the study names first. A handler can then call `neopi.wait` after `ui.confirm` and block on the answer without freezing the frame. | S2, S4 | inline | `1acf65f` |
 | A2 | A guard test (spec) that a `tool_call` handler can ASK: queue the question, `neopi.wait` the callback's answer, and return `false, reason` — the permission gate pi's example is. | S4 | inline | `99f5195` |
-| A3 | The real API (coroutine-backed `async.run`/`async.await`, neovim's shape), after A1 shows the pump wait is not enough. | S2, S3 | — | (later) |
+| A3 | The real API (coroutine-backed `async.run`/`async.await`, neovim's shape), after A1 shows the pump wait is not enough. | S2, S3 | inline | `ab1ff75` |
 
 A1/A2 is the slice this record opens with; A3 is the bigger lift and lands
 only when A1's limit is measured.
@@ -105,3 +105,13 @@ with the four specs; `tests/tp_tui.nim` for the pump-driven resume.
 a task, or moving the turn itself to the state machine (#29's "turn as a
 suspendable state machine" is the bigger half; this is the task API that
 unblocks multiple extensions asking/awaiting concurrently).
+
+- **A3** `ab1ff75`: the coroutine scheduler — `runtime/async.lua` (`run` starts
+  a coroutine and resumes it once; `await` is the Lua predicate/yield loop;
+  `tick` resumes pending tasks with pcall containment and a reentrancy guard;
+  `pending`/`reset`), `neopi.async` + `neopi._asyncTick` in `runtime/init.lua`,
+  and `pumpApp` (tui.nim) calling the tick after its dispatch with a `ticking`
+  flag. Both session swaps (`/new`, `/resume`) reset the task list. Tests:
+  `tests/spec/async_spec.lua` (11) + two tp_tui suites. 339 Nim + 105 busted.
+  Still out: timers/preemption, `async.sleep`, cancellation, the turn-as-state-
+  machine half.
