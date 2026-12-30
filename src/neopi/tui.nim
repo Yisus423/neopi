@@ -593,6 +593,11 @@ type
       ## The Esc/Ctrl+C the app answered while the turn ran: the sink reads it
       ## and cancels the stream, so the abort is a fact of the state instead of
       ## a value travelling out of a key loop.
+    waitDepth*: int
+      ## How many `neopi.wait` calls are nested right now (ROADMAP #29 A1).
+      ## A nested wait would pump a second time inside the first wait's pump —
+      ## a dispatch recursion with no bound — so `luaWait` refuses it instead.
+      ## The guard is the measured limit of the pump-based primitive.
     clipboard*: proc (text: string)
       ## Where the transcript's `copy` action lands. `initTuiState` points it
       ## at the terminal's clipboard and the specs replace it, so the copy is
@@ -651,7 +656,7 @@ proc initTuiState*(provider, model: string, sess: Session,
     root: root, transcriptW: transcriptW, inputW: inputW, footerW: footerW,
     quit: false, clipboard: copyToClipboard,
     workingText: "", title: "", titleWriter: terminalTitleWriter,
-    working: false, abortRequested: false, hideThinking: false,
+    working: false, abortRequested: false, waitDepth: 0, hideThinking: false,
     syncedId: 0, menuKind: mkNone, questionPurpose: qpNone,
     pickerModels: @[], pickerModelSource: @[], catalogTransport: nil,
     modelCatalogRefreshed: false,
@@ -2676,6 +2681,15 @@ proc luaWait(L: LuaState): cint {.cdecl.} =
   # ref points at the function, not at the timeout number that was on top.
   lua_pushvalue(L, 1)
   let predicate = luaL_ref(L, luaRegistryIndex)
+  # The reentrancy guard (ROADMAP #29 A1's measured limit): a `neopi.wait`
+  # called from inside another wait's pump would pump again while the first
+  # one is mid-dispatch. It is a hard error, not a silent recursion.
+  if not state.isNil and state[].waitDepth > 0:
+    luaL_unref(L, luaRegistryIndex, predicate)
+    raiseLuaError(L,
+      "neopi.wait cannot be nested: a wait is already pumping the app")
+  if not state.isNil:
+    inc state[].waitDepth
   var answered = false
   try:
     let deadline = epochTime() * 1000 + float(timeoutMs)
@@ -2704,6 +2718,8 @@ proc luaWait(L: LuaState): cint {.cdecl.} =
         sleep(10)
   finally:
     luaL_unref(L, luaRegistryIndex, predicate)
+    if not state.isNil:
+      dec state[].waitDepth
   lua_pushboolean(L, cint(answered))
   result = 1
 

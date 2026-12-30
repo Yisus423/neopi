@@ -4140,3 +4140,37 @@ suite "the async wait (ROADMAP #29 A1)":
     finally:
       removeDir(root)
       removeFile(path)
+
+
+  test "neopi.wait refuses to nest: a wait inside a wait raises":
+    # ROADMAP #29 A1's measured limit: the pump-based wait cannot nest (a
+    # second wait inside the first wait's pump would recurse the dispatch).
+    # It is a hard Lua error, not silent recursion.
+    let root = freshWorkspace("neopi-tp-wait-nest")
+    let path = freshSessionPath("wait-nest")
+    try:
+      let sess = newSession(path)
+      let ext = newExtensibility(root, none(Provider), sess)
+      let L = ext.bus.state
+      var st = initTuiState("p", "m", sess, root)
+      exposeUi(L)
+      loadRuntimeEntry(L)
+      let backend = wireFakeApp(addr st)
+      exposeTuiSink(L, addr st, "scripted")
+      wireApp(addr st, L, st.app)
+      let got = evalString(L, """
+        local innerErr = nil
+        local outer = neopi.wait(function()
+          local ok, err = pcall(neopi.wait, function() return true end, 10)
+          if not ok then innerErr = tostring(err) end
+          return true
+        end, 200)
+        return tostring(outer) .. ":" .. tostring(innerErr)
+      """)
+      check got.startsWith("true:")
+      check "cannot be nested" in got
+      # The guard released: a later wait works.
+      check evalString(L, "return tostring(neopi.wait(function() return true end, 50))") == "true"
+    finally:
+      removeDir(root)
+      removeFile(path)
