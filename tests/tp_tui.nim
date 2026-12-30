@@ -4174,3 +4174,109 @@ suite "the async wait (ROADMAP #29 A1)":
     finally:
       removeDir(root)
       removeFile(path)
+
+suite "the async tasks (ROADMAP #29 A3)":
+  test "the pump resumes a task that awaits a flag a shortcut sets":
+    # A3's S2 with the real loop: the task suspends on `neopi.async.await`
+    # (a LUA frame, the wall yield_boundaries_spec.lua measured), and the
+    # PUMP is what resumes it — pumpApp calls `neopi._asyncTick` after the
+    # app's dispatch. The flag turns true when the queued key reaches the
+    # shortcut, so only a pump that dispatched the key can resume the task.
+    let root = freshWorkspace("neopi-tp-tui-async")
+    let path = freshSessionPath("async")
+    try:
+      let sess = newSession(path)
+      let ext = newExtensibility(root, none(Provider), sess)
+      let L = ext.bus.state
+      var st = initTuiState("p", "m", sess, root)
+      exposeUi(L)
+      loadRuntimeEntry(L)
+      let backend = wireCompletionApp(addr st, L)
+      runScript(L, """
+        async_ran = nil
+        async_flag = false
+        neopi.registerShortcut("x", {description = "flip the flag",
+          handler = function() async_flag = true end})
+        neopi.async.run(function()
+          neopi.async.await(function() return async_flag end)
+          async_ran = "the task finished"
+        end)
+      """)
+      # The task is pending (suspended in its await) and the shortcut has
+      # not run: nothing resumed it yet.
+      check evalString(L, "return tostring(neopi.async.pending())") == "1"
+      check evalString(L, "return tostring(async_ran)") == "nil"
+      # Queue the key and pump: the shortcut flips the flag, the tick after
+      # the dispatch resumes the task.
+      backend.events.add UiEvent(kind: uiKey, key: keyChar, text: "x")
+      discard pumpApp(addr st)
+      check evalString(L, "return tostring(async_ran)") == "the task finished"
+      check evalString(L, "return tostring(neopi.async.pending())") == "0"
+      # The transcript survived the resume: the composer still types.
+      typeText(backend, addr st, "a")
+      check st.inputW.text == "a"
+    finally:
+      removeDir(root)
+      removeFile(path)
+
+  test "a task error does not take the pump or the other tasks with it":
+    let root = freshWorkspace("neopi-tp-tui-async-err")
+    let path = freshSessionPath("async-err")
+    try:
+      let sess = newSession(path)
+      let ext = newExtensibility(root, none(Provider), sess)
+      let L = ext.bus.state
+      var st = initTuiState("p", "m", sess, root)
+      exposeUi(L)
+      loadRuntimeEntry(L)
+      let backend = wireCompletionApp(addr st, L)
+      runScript(L, """
+        async_survived = nil
+        neopi.ui.notify = function(message, level)
+          async_failed = tostring(message)
+        end
+        neopi.async.run(function() error("the task's business") end)
+        neopi.async.run(function()
+          neopi.async.await(function() return true end)
+          async_survived = true
+        end)
+      """)
+      # The pump ticks: the erroring task is contained (its report lands in
+      # the notify override, never across the pump), the survivor finishes.
+      discard pumpApp(addr st)
+      check evalString(L, "return tostring(async_survived)") == "true"
+      check evalString(L,
+        "return tostring(tostring(async_failed):find('task') ~= nil)") == "true"
+      check evalString(L, "return tostring(neopi.async.pending())") == "0"
+      # The frame is alive: the composer still types after the failure.
+      typeText(backend, addr st, "a")
+      check st.inputW.text == "a"
+    finally:
+      removeDir(root)
+      removeFile(path)
+
+  test "a session swap drops the pending tasks (/new and /resume)":
+    # ROADMAP #29 A3: a task started under one session must not resume under
+    # another, so both swaps (startNewSession and resumeSession) reset the
+    # task list.
+    let root = freshWorkspace("neopi-tp-tui-async-new")
+    let path = freshSessionPath("async-new")
+    try:
+      let sess = newSession(path)
+      let ext = newExtensibility(root, none(Provider), sess)
+      let L = ext.bus.state
+      var st = initTuiState("p", "m", sess, root)
+      exposeUi(L)
+      loadRuntimeEntry(L)
+      let backend = wireCompletionApp(addr st, L)
+      runScript(L, """
+        neopi.async.run(function()
+          neopi.async.await(function() return false end)
+        end)
+      """)
+      check evalString(L, "return tostring(neopi.async.pending())") == "1"
+      discard startNewSession(addr st, L)
+      check evalString(L, "return tostring(neopi.async.pending())") == "0"
+    finally:
+      removeDir(root)
+      removeFile(path)

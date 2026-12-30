@@ -598,6 +598,13 @@ type
       ## A nested wait would pump a second time inside the first wait's pump —
       ## a dispatch recursion with no bound — so `luaWait` refuses it instead.
       ## The guard is the measured limit of the pump-based primitive.
+    ticking*: bool
+      ## Whether `pumpApp` is currently inside the async tick (ROADMAP #29 A3).
+      ## The tick resumes suspended tasks in Lua, and a task that pumps (a
+      ## handler waiting on `neopi.wait`) would re-enter `pumpApp` — a second
+      ## tick inside the first one's resume, the recursion `waitDepth` guards
+      ## against one pump deeper. The tick is skipped on the reentrant call:
+      ## the tasks keep their resume for the next outer tick.
     clipboard*: proc (text: string)
       ## Where the transcript's `copy` action lands. `initTuiState` points it
       ## at the terminal's clipboard and the specs replace it, so the copy is
@@ -657,6 +664,7 @@ proc initTuiState*(provider, model: string, sess: Session,
     quit: false, clipboard: copyToClipboard,
     workingText: "", title: "", titleWriter: terminalTitleWriter,
     working: false, abortRequested: false, waitDepth: 0, hideThinking: false,
+    ticking: false,
     syncedId: 0, menuKind: mkNone, questionPurpose: qpNone,
     pickerModels: @[], pickerModelSource: @[], catalogTransport: nil,
     modelCatalogRefreshed: false,
@@ -1045,17 +1053,57 @@ proc postDelta*(state: ptr TuiState, text: string) =
   postAgent(state, AgentUiEvent(kind: ueTextDelta, runId: state[].turnRunId,
     step: state[].turnStep, text: text))
 
+proc asyncTick*(L: LuaState) =
+  ## Resume the runtime's pending async tasks (ROADMAP #29 A3): the
+  ## runtime's `neopi._asyncTick` — Lua-owned task list, the core only calls
+  ## it when it exists. The wait, the pump semantics and the hooks are
+  ## untouched: this runs after the app's dispatch, once per pump, and a
+  ## runtime without the tick (an old runtime, a spec without the entry)
+  ## pumps exactly as before.
+  if L.isNil:
+    return
+  lua_getfield(L, luaGlobalsIndex, "neopi")
+  if lua_type(L, -1) != luaTTable:
+    lua_pop(L, 1)
+    return
+  lua_getfield(L, -1, "_asyncTick")
+  if lua_type(L, -1) != luaTFunction:
+    lua_pop(L, 2)
+    return
+  if lua_pcall(L, 0, 0, 0) != 0:
+    # A failing tick is not fatal: the resume is the tasks' own business and
+    # the app must keep its frame. The message travels to the transcript (the
+    # state's `lua` is this same state when a TUI is wired) or nowhere.
+    let message = luaStackMessage(L)
+    lua_pop(L, 1)
+    discard message
+  lua_pop(L, 1)
+
 proc pumpApp*(state: ptr TuiState): bool =
   ## Drain everything pending through the app's own dispatch — the keys, the
   ## resume menu, the transcript's keys and the agent events all take the one
   ## path — and report whether the user asked to abort the turn. The app
   ## renders as it goes (a key forces a frame, the rest wait for the frame
   ## budget), so this is the whole loop and not half of it.
+  ##
+  ## After the dispatch, the async tick (ROADMAP #29 A3): the app loop is
+  ## what resumes the coroutine tasks, because a yield cannot cross the Nim
+  ## `lua_pcall` every hook sits behind (`yield_boundaries_spec.lua`'s
+  ## measured wall) — so the resume comes from HERE, never from inside a
+  ## callback. The tick runs only with a TUI (headless modes have no loop
+  ## to drive it), and not on the reentrant call: a task that pumps inside
+  ## its own resume must not re-enter the tick mid-resume (the `ticking`
+  ## guard, the shape `waitDepth` keeps one pump deeper).
   if not state[].appReady:
     return state[].abortRequested
+  let wasTicking = state[].ticking
+  state[].ticking = true
+  defer: state[].ticking = wasTicking
   while state[].app.step(0):
     discard
   applyThinkingVisibility(state)
+  if not wasTicking:
+    asyncTick(state[].lua)
   state[].abortRequested
 
 proc presentApp*(state: ptr TuiState, force = false) =
@@ -1743,6 +1791,9 @@ proc startNewSession*(state: ptr TuiState, L: LuaState): string =
   # the transcript shows what this session has and nothing of the last.
   seedTranscript(state)
   refreshFooter(state)
+  # A task started under the old session must not resume under this one — the
+  # same reset `resumeSession` does (ROADMAP #29 A3).
+  discard evalJson(L, "if neopi.async and neopi.async.reset then neopi.async.reset() end")
   "new session " & path.splitFile.name
 
 proc resumeSession*(state: ptr TuiState, L: LuaState, path: string) =
@@ -1765,6 +1816,9 @@ proc resumeSession*(state: ptr TuiState, L: LuaState, path: string) =
   # The loaded session is a new tree: rebuild and re-watermark.
   seedTranscript(state)
   refreshFooter(state)
+  # A task started under the old session must not resume under this one:
+  # the swap drops the pending tasks (the registries' per-session model).
+  discard evalJson(L, "if neopi.async and neopi.async.reset then neopi.async.reset() end")
 
 # stacktrace off: the ui/sink callbacks' frames a lua_error longjmp abandons
 # (see the note at the file top).

@@ -6,6 +6,7 @@
 --- @module runtime.init
 
 local agent = require("agent")
+local async = require("async")
 
 -- The registered tools: the runtime-owned registry (the nvim model — the
 -- runtime owns the registry, the core only reads it). Extensions register
@@ -467,6 +468,26 @@ function neopi.setLabel(entryId, label)
     error("neopi.setLabel expects label to be a string when given", 0)
   end
   neopi.session:setLabel(entryId, label)
+end
+
+--- The coroutine task scheduler (ROADMAP #29 A3, neovim's vim.async shape):
+--- `run` starts a task, `await` suspends it until its predicate answers, and
+--- the core's tick (`neopi._asyncTick`, called after each pump) resumes the
+--- pending tasks. The registries' model: the runtime owns the tasks, the
+--- core only drives the tick.
+neopi.async = {
+  run = async.run,
+  await = async.await,
+  pending = async.pending,
+  reset = async.reset,
+}
+
+--- The app's tick, reached through the `neopi` table (the core calls
+--- `neopi._asyncTick` after each pump when the runtime defines it). The
+--- alias lives on `neopi`, not inside `neopi.async`: the underscore marks
+--- it as the core's entry, the way `neopi._tuiOnEvent` is.
+function neopi._asyncTick()
+  async.tick()
 end
 
 return agent
