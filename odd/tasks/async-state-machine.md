@@ -72,3 +72,36 @@ scheduler interleaves), not a small addition. Until then `neopi.wait` (A1/A2)
 is the pump-based answer, and its known limits are the trigger: a nested wait, or
 two extensions needing progress at the same time (the ROADMAP row #29 carries
 this as the trigger).
+
+## A3 design — the coroutine scheduler
+
+**The wall the probe measured**: a yield cannot cross the Nim `lua_pcall` that
+`emit`/every hook sits behind. So a task is NOT resumed from inside a Nim
+callback; the resume comes from the app loop, and the yield happens in a LUA
+frame (`async.await` is a Lua function that calls `coroutine.yield()`).
+
+**Specs**:
+- S1 (task): `neopi.async.run(fn, ...)` runs `fn` in a coroutine; the task may
+  suspend via `neopi.async.await(fn)` (a Lua loop: if fn() is true return its
+  value, else yield) and resumes when the app ticks.
+- S2 (scheduler): the app's loop resumes suspended tasks after each pump
+  (`pumpApp` in `tui.nim` calls a Lua `neopi._asyncTick` when the runtime
+  defines it). A task whose `await` predicate is still false yields again and
+  stays pending — so any task resumes on any tick (poll-based, simple).
+- S3 (multi-extension): two tasks can be pending at once; one waiting on a key
+  does not block the other. A task's error is contained (pcall around resume)
+  and reported without killing the other tasks or the app.
+- S4 (no reentrancy): a task must not be resumed while another task's resume is
+  in progress (a depth guard, like `neopi.wait`'s); and `neopi.wait` inside a
+  task still works (the pump).
+
+**Files**: `runtime/async.lua` (new; `async.run`, `async.await`, the task list)
++ `runtime/init.lua` (require it and expose `neopi.async`), `runtime/agent.lua`
+untouched; `src/neopi/tui.nim`: `pumpApp` calls the tick (or a new `asyncTick`
+in the app loop where `pumpApp` is called); `tests/spec/async_spec.lua` (new)
+with the four specs; `tests/tp_tui.nim` for the pump-driven resume.
+
+**Not in this slice**: a real timer/preemption, `async.sleep`, cancellation of
+a task, or moving the turn itself to the state machine (#29's "turn as a
+suspendable state machine" is the bigger half; this is the task API that
+unblocks multiple extensions asking/awaiting concurrently).
