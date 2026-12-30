@@ -55,3 +55,20 @@ only when A1's limit is measured.
   (a nested turn / a second concurrent wait cannot interleave), and it needs
   the handler to be written as a loop over a predicate. That is the "cheap,
   and enough for the gate" the study named; the real task/future API is A3.
+
+## A3 — what the probe says (measured this session)
+
+A3 is not "wrap handlers in coroutines". A probe (a coroutine whose body calls
+`neopi.emit`, the handler yields) shows the resume returning an error and the
+coroutine `dead`: **the yield cannot cross the Nim `lua_pcall` that `emit` (and
+every hook call) sits behind** — the C-call boundary `yield_boundaries_spec.lua`
+measured. So a task that yields while inside a hook handler cannot be resumed
+from that C call; the resume must come from the app's loop (a timer/event), the
+way neovim's `vim.async` resumes from its main loop, with the yield happening in
+a LUA frame only.
+
+That is a redesign of the dispatch (who owns resume, how a multi-extension
+scheduler interleaves), not a small addition. Until then `neopi.wait` (A1/A2)
+is the pump-based answer, and its known limits are the trigger: a nested wait, or
+two extensions needing progress at the same time (the ROADMAP row #29 carries
+this as the trigger).
